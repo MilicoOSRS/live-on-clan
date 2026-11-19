@@ -35,6 +35,9 @@ import net.runelite.client.util.ImageUtil;
 
 final class LiveOnPanel extends JPanel
 {
+	// "... (4.6B)" / "... (950K)" / "... (500 gp)" at the end of the drop of the day: the value, not the item name.
+	private static final Pattern DROP_VALUE_PATTERN = Pattern.compile(
+		"\\s*\\(((?:\\d+(?:\\.\\d)?[KMB])|(?:\\d+ gp))\\)\\s*$");
 	private static final Pattern RECORD_TIME_PATTERN = Pattern.compile(
 		"(?:\\s*[·•|-]\\s*|\\s+)(\\d{1,2}(?::\\d{2}){1,2}(?:\\.\\d{1,2})?)$");
 	private final JPanel onlineChannels = new JPanel();
@@ -439,6 +442,19 @@ final class LiveOnPanel extends JPanel
 		while (!remaining.isEmpty());
 	}
 
+	/** The text itself when it fits the card width, otherwise cut at a word and closed with an ellipsis. */
+	private static String fitToWidth(String value, int width)
+	{
+		if (value == null || textWidth(value, false) <= width) return value;
+		String cut = value;
+		while (cut.length() > 1 && textWidth(cut + "…", false) > width)
+		{
+			int space = cut.lastIndexOf(' ');
+			cut = space > 0 ? cut.substring(0, space) : cut.substring(0, cut.length() - 1);
+		}
+		return cut.trim() + "…";
+	}
+
 	private static int textWidth(String value, boolean bold)
 	{
 		JLabel label = new JLabel(value);
@@ -651,26 +667,42 @@ final class LiveOnPanel extends JPanel
 	}
 
 	/** Pinned "Drop do dia": bold pinned title, the player, then the item wrapped on its own lines. */
-	private static JPanel createDropOfDayText(String player, String title)
+	static JPanel createDropOfDayText(String player, String title)
 	{
-		String detail = title.replaceFirst("^Drop do dia:\\s*", "");
+		String fullDetail = title.replaceFirst("^Drop do dia:\\s*", "");
+		// The "(4.6B)" at the end goes up beside the heading so the item name keeps its own line.
+		String detail = fullDetail;
+		String dropValue = "";
+		Matcher valueMatcher = DROP_VALUE_PATTERN.matcher(fullDetail);
+		if (valueMatcher.find())
+		{
+			dropValue = valueMatcher.group(1);
+			detail = fullDetail.substring(0, valueMatcher.start()).trim();
+		}
 		JPanel text = new JPanel();
 		text.setOpaque(false);
 		text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
-		JLabel heading = new JLabel("<html><b>&#128204; Drop do dia</b></html>");
+		JLabel heading = new JLabel("<html><b>&#128204;&nbsp;Drop&nbsp;do&nbsp;dia</b></html>");
 		heading.setForeground(LiveOnTheme.GOLD);
 		heading.setAlignmentX(LEFT_ALIGNMENT);
 		JLabel who = new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'><b>" + wrapSafe(player) + "</b></div></html>");
 		who.setForeground(LiveOnTheme.TEXT);
 		who.setAlignmentX(LEFT_ALIGNMENT);
-		JLabel item = new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'>" + wrapSafe(detail) + "</div></html>");
+		// One line only: a name that does not fit is shortened here (the tooltip has the full text).
+		JLabel item = new JLabel(fitToWidth(detail, CARD_TEXT_WIDTH));
 		item.setForeground(LiveOnTheme.TEXT_MUTED);
 		item.setAlignmentX(LEFT_ALIGNMENT);
-		String tooltip = "<html><b>Drop do dia</b><br>" + escapeHtml(player) + "<br>" + escapeHtml(detail) + "</html>";
+		String tooltip = "<html><b>Drop do dia</b><br>" + escapeHtml(player) + "<br>" + escapeHtml(fullDetail) + "</html>";
 		heading.setToolTipText(tooltip);
 		who.setToolTipText(tooltip);
 		item.setToolTipText(tooltip);
-		text.add(heading);
+		JLabel valueLabel = null;
+		if (!dropValue.isEmpty())
+		{
+			valueLabel = new JLabel(dropValue);
+			valueLabel.setForeground(LiveOnTheme.GOLD);
+		}
+		text.add(splitLine(heading, valueLabel, tooltip));
 		if (!player.isEmpty()) text.add(who);
 		text.add(item);
 		return text;

@@ -76,4 +76,16 @@ public class LiveOnPanelTest
 		assertFalse(card("{\"title\":\"x\",\"value\":\"1\",\"byline\":\"y\"}").isUsable("PROMOTION"));
 		assertEquals(null, new Gson().fromJson("{\"type\":\"PROMOTION\"}", RecentActivity.class).card);
 	}
+
+	@Test
+	public void dropOfDayKeepsTheValueBesideTheHeadingAndTheItemOnOneLine()
+	{
+		java.util.List<String> texts = new ArrayList<>();
+		collectText(LiveOnPanel.createDropOfDayText("Seykz", "Drop do dia: 2x Obligator (uncharged) (4.6B)"), texts);
+		String joined = String.join("|", texts);
+		assertTrue(joined, joined.contains("4.6B"));
+		assertTrue(joined, joined.contains("2x Obligator (uncharged)"));
+		assertFalse(joined, joined.contains("(4.6B)"));
+		assertFalse(joined, joined.contains("…"));
+	}
 }
