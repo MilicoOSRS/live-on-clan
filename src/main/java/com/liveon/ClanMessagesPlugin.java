@@ -2328,6 +2328,9 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		if (!config.enabled()) return;
 		String accountKey = accountCacheKey(accountName);
+		// The rank comes from whatever clan this account is in inside the game; only accounts the
+		// Wise Old Man group confirmed as Live On members may be told they can request a promotion.
+		if (!isVerifiedMemberKey(accountKey)) return;
 		int currentIndex = regularRankIndex(clanRank);
 		int eligibleIndex = regularRankIndex(eligibleRank);
 		if (!dataComplete || currentIndex < 0 || eligibleIndex < 0)
@@ -2350,10 +2353,16 @@ public class ClanMessagesPlugin extends Plugin
 			RANK_NOTICE_DELAY_SECONDS, TimeUnit.SECONDS);
 	}
 
+	private boolean isVerifiedMemberKey(String accountKey)
+	{
+		String verified = authenticatedPlayerName;
+		return verified != null && !verified.isEmpty() && accountCacheKey(verified).equals(accountKey);
+	}
+
 	private void announcePendingRank(String accountKey, int currentIndex)
 	{
 		String eligibleRank = pendingRankNotices.remove(accountKey);
-		if (eligibleRank == null || !config.enabled()) return;
+		if (eligibleRank == null || !config.enabled() || !isVerifiedMemberKey(accountKey)) return;
 		int eligibleIndex = regularRankIndex(eligibleRank);
 		Integer notifiedIndex = notifiedRankIndexes.get(accountKey);
 		if (!shouldNotifyAvailableRank(currentIndex, eligibleIndex,
