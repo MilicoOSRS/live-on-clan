@@ -291,16 +291,21 @@ final class LiveOnPanel extends JPanel
 				boolean expanded = alwaysWrapped || expandedActivities.contains(key);
 				boolean expandable = !alwaysWrapped && activityNeedsExpansion(
 					player, detail, mvpValue, collective, clanRecord);
+				RecentActivity.Card card = activity.card != null && activity.card.isUsable(activity.type)
+					? activity.card : null;
+				boolean cardLayout = card != null;
 				JPanel text = pinnedDrop
 					? createDropOfDayText(player, detail)
+					: cardLayout ? createCardText(activity.type, card)
 					: createActivityText(player, detail, recordTime, mvpValue, collective, clanRecord, expanded);
 				int collapsedHeight = 49;
-				int rowHeight = expanded ? Math.max(collapsedHeight, text.getPreferredSize().height + 14) : collapsedHeight;
+				int rowHeight = expanded || cardLayout
+					? Math.max(collapsedHeight, text.getPreferredSize().height + 14) : collapsedHeight;
 				row.setPreferredSize(new Dimension(210, rowHeight));
 				row.setMaximumSize(new Dimension(Integer.MAX_VALUE, rowHeight));
 				row.add(marker, BorderLayout.WEST);
 				row.add(text, BorderLayout.CENTER);
-				if (expandable)
+				if (expandable && !cardLayout)
 				{
 					Runnable toggleActivity = () ->
 					{
@@ -347,6 +352,115 @@ final class LiveOnPanel extends JPanel
 				makeClickable(child, action);
 			}
 		}
+	}
+
+	// Width of the text column inside an activity card (210 px card minus icon and padding).
+	private static final int CARD_TEXT_WIDTH = 166;
+
+	/**
+	 * Draws a card from the texts the server prepared. Nothing is ever cut with an ellipsis: long
+	 * titles wrap, and a right-hand tag/value that does not fit beside its line is left to the tooltip.
+	 */
+	static JPanel createCardText(String type, RecentActivity.Card card)
+	{
+		JPanel text = new JPanel();
+		text.setOpaque(false);
+		text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
+		String tooltip = card.tooltip == null || card.tooltip.trim().isEmpty() ? null
+			: "<html>" + escapeHtml(card.tooltip).replace(String.valueOf((char) 10), "<br>") + "</html>";
+		if ("CLAN_RECORD".equals(type))
+		{
+			JLabel caption = new JLabel(card.caption == null || card.caption.isEmpty()
+				? "Novo melhor tempo do clã" : card.caption);
+			caption.setForeground(LiveOnTheme.TEXT_FAINT);
+			caption.setFont(LiveOnTheme.small());
+			JLabel tag = null;
+			if (card.tag != null && !card.tag.trim().isEmpty())
+			{
+				tag = new JLabel(card.tag.trim());
+				tag.setForeground(LiveOnTheme.GOLD);
+				tag.setFont(LiveOnTheme.small());
+			}
+			JLabel titleLabel = new JLabel(card.title);
+			titleLabel.setFont(LiveOnTheme.bold());
+			titleLabel.setForeground(LiveOnTheme.TEXT);
+			boolean titleFits = titleLabel.getPreferredSize().width <= CARD_TEXT_WIDTH;
+			JLabel bylineLabel = new JLabel(card.byline);
+			bylineLabel.setForeground(LiveOnTheme.TEXT_MUTED);
+			// The tag goes on the first line that has room for it; if none has, it stays in the tooltip.
+			int tagWidth = tag == null ? 0 : tag.getPreferredSize().width + 6;
+			int tagLine = 0;
+			if (tag != null)
+			{
+				if (caption.getPreferredSize().width + tagWidth <= CARD_TEXT_WIDTH) tagLine = 1;
+				else if (titleFits && titleLabel.getPreferredSize().width + tagWidth <= CARD_TEXT_WIDTH) tagLine = 2;
+				else if (bylineLabel.getPreferredSize().width + tagWidth <= CARD_TEXT_WIDTH) tagLine = 3;
+			}
+			text.add(splitLine(caption, tagLine == 1 ? tag : null, tooltip));
+			if (titleFits) text.add(splitLine(titleLabel, tagLine == 2 ? tag : null, tooltip));
+			else addWrapped(text, card.title, true, LiveOnTheme.TEXT, tooltip);
+			text.add(splitLine(bylineLabel, tagLine == 3 ? tag : null, tooltip));
+			return text;
+		}
+		addWrapped(text, card.title, true, LiveOnTheme.TEXT, tooltip);
+		JLabel name = new JLabel(card.byline);
+		name.setForeground(LiveOnTheme.TEXT_MUTED);
+		JLabel value = new JLabel(card.value);
+		value.setForeground(LiveOnTheme.GOLD);
+		text.add(splitLine(name, value, tooltip));
+		return text;
+	}
+
+	/**
+	 * Adds the text as one plain label per line, breaking at spaces so every line fits the card.
+	 * Done by hand (instead of HTML wrapping) so the card height always matches what is drawn.
+	 */
+	private static void addWrapped(JPanel text, String value, boolean bold, Color color, String tooltip)
+	{
+		String remaining = value == null ? "" : value.trim();
+		do
+		{
+			int cut = remaining.length();
+			while (cut > 1 && textWidth(remaining.substring(0, cut), bold) > CARD_TEXT_WIDTH)
+			{
+				int space = remaining.lastIndexOf(' ', cut - 1);
+				cut = space > 0 ? space : cut - 1;
+			}
+			cut = Math.max(1, cut);
+			JLabel line = new JLabel(remaining.substring(0, cut).trim());
+			if (bold) line.setFont(LiveOnTheme.bold());
+			line.setForeground(color);
+			line.setToolTipText(tooltip);
+			line.setAlignmentX(LEFT_ALIGNMENT);
+			line.setMaximumSize(line.getPreferredSize());
+			text.add(line);
+			remaining = remaining.substring(cut).trim();
+		}
+		while (!remaining.isEmpty());
+	}
+
+	private static int textWidth(String value, boolean bold)
+	{
+		JLabel label = new JLabel(value);
+		if (bold) label.setFont(LiveOnTheme.bold());
+		return label.getPreferredSize().width;
+	}
+
+	/** Left text with an optional right-aligned text on the same line; the right one only shows if both fit. */
+	private static JPanel splitLine(JLabel left, JLabel right, String tooltip)
+	{
+		JPanel line = new JPanel(new BorderLayout(6, 0));
+		line.setOpaque(false);
+		line.setAlignmentX(LEFT_ALIGNMENT);
+		left.setToolTipText(tooltip);
+		line.add(left, BorderLayout.CENTER);
+		if (right != null && left.getPreferredSize().width + 6 + right.getPreferredSize().width <= CARD_TEXT_WIDTH)
+		{
+			right.setToolTipText(tooltip);
+			line.add(right, BorderLayout.EAST);
+		}
+		line.setMaximumSize(new Dimension(Integer.MAX_VALUE, line.getPreferredSize().height));
+		return line;
 	}
 
 	private static JPanel createActivityText(String player, String detail, String recordTime, String mvpValue,

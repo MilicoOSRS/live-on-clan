@@ -8,6 +8,34 @@ final class RecentActivity
 	String player_name;
 	String title;
 
+	// Ready-made card texts from the server (null on older servers: the panel then builds them from the title).
+	Card card;
+
+	static final class Card
+	{
+		String caption;
+		String tag;
+		String title;
+		String value;
+		String byline;
+		String tooltip;
+
+		boolean isUsable(String activityType)
+		{
+			if ("CLAN_RECORD".equals(activityType)) return notBlank(title) && notBlank(byline);
+			if ("MVP_LEADER".equals(activityType) || "MVP_WINNER".equals(activityType))
+			{
+				return notBlank(title) && notBlank(value) && notBlank(byline);
+			}
+			return false;
+		}
+
+		private static boolean notBlank(String value)
+		{
+			return value != null && !value.trim().isEmpty();
+		}
+	}
+
 	/** The pinned card shown while nobody has dropped anything today. */
 	static RecentActivity noDropToday()
 	{
