@@ -1256,7 +1256,7 @@ public class ClanMessagesPlugin extends Plugin
 		final String dropPlayer = WomMembership.normalizePlayerName(client.getLocalPlayer().getName());
 		final long dropGeneration = connectionSessionGeneration.get();
 		final Map<String, Object> identity = new LinkedHashMap<>();
-		identity.put("accountType", String.valueOf(client.getAccountType()));
+		identity.put("accountType", accountType());
 		identity.put("seasonalWorld", client.getWorldType().contains(WorldType.SEASONAL));
 		identity.put("world", client.getWorld());
 		identity.put("dinkAccountHash", liveOnAccountHash(dropPlayer));
@@ -3142,7 +3142,7 @@ public class ClanMessagesPlugin extends Plugin
 		payload.put("type", "LOOT");
 		payload.put("playerName", playerName);
 		payload.put("idempotencyKey", idempotencyKey);
-		payload.put("accountType", String.valueOf(client.getAccountType()));
+		payload.put("accountType", accountType());
 		payload.put("seasonalWorld", client.getWorldType().contains(WorldType.SEASONAL));
 		payload.put("world", client.getWorld());
 		payload.put("extra", extra);
@@ -3567,7 +3567,7 @@ public class ClanMessagesPlugin extends Plugin
 		payload.put("type", "PET");
 		payload.put("playerName", playerName);
 		payload.put("idempotencyKey", UUID.randomUUID().toString());
-		payload.put("accountType", String.valueOf(client.getAccountType()));
+		payload.put("accountType", accountType());
 		payload.put("seasonalWorld", client.getWorldType().contains(WorldType.SEASONAL));
 		payload.put("dinkAccountHash", liveOnAccountHash(playerName));
 		payload.put("world", client.getWorld());
@@ -3620,13 +3620,33 @@ public class ClanMessagesPlugin extends Plugin
 		Map<String, Object> author = new LinkedHashMap<>();
 		author.put("name", playerName);
 		author.put("url", "https://wiseoldman.net/players/" + playerName.replace(" ", "%20"));
-		String badgeUrl = accountBadgeUrl(String.valueOf(client.getAccountType()),
+		String badgeUrl = accountBadgeUrl(accountType(),
 			client.getWorldType().contains(WorldType.SEASONAL));
 		if (badgeUrl != null)
 		{
 			author.put("icon_url", badgeUrl);
 		}
 		return author;
+	}
+
+	// Client.getAccountType() and its AccountType enum are deprecated; read the ironman varbit and keep the names the server expects.
+	private String accountType()
+	{
+		return accountTypeName(client.getVarbitValue(VarbitID.IRONMAN));
+	}
+
+	static String accountTypeName(int ironmanVarbit)
+	{
+		switch (ironmanVarbit)
+		{
+			case 1: return "IRONMAN";
+			case 2: return "ULTIMATE_IRONMAN";
+			case 3: return "HARDCORE_IRONMAN";
+			case 4: return "GROUP_IRONMAN";
+			case 5: return "HARDCORE_GROUP_IRONMAN";
+			case 6: return "UNRANKED_GROUP_IRONMAN";
+			default: return "NORMAL";
+		}
 	}
 
 	private static String accountBadgeUrl(String accountType, boolean seasonal)
