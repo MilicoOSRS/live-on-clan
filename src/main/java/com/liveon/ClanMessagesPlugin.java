@@ -891,7 +891,7 @@ public class ClanMessagesPlugin extends Plugin
 		{
 			pendingPetPreviouslyOwned = Boolean.FALSE;
 		}
-		Matcher clanMatcher = PET_CLAN_PATTERN.matcher(message);
+		Matcher clanMatcher = PET_CLAN_PATTERN.matcher(petBroadcastText(event.getMessage(), message));
 		if (clanMatcher.find() && client.getLocalPlayer() != null
 			&& WomMembership.normalizePlayerName(clanMatcher.group("user"))
 				.equals(WomMembership.normalizePlayerName(client.getLocalPlayer().getName())))
@@ -899,8 +899,39 @@ public class ClanMessagesPlugin extends Plugin
 			String pet = clanMatcher.group("pet");
 			pendingPetName = (pet == null ? clanMatcher.group("petOnly") : pet).trim();
 			String milestone = clanMatcher.group("milestone");
-			pendingPetMilestone = milestone == null ? null : milestone.replaceFirst("\\.$", "").trim();
+			boolean recentCount = client.getTickCount() - lastLootCountTick <= PET_KC_MAX_TICKS;
+			pendingPetMilestone = petMilestoneWithCount(milestone, recentCount ? lastLootCount : null);
 		}
+	}
+
+	private static final int PET_KC_MAX_TICKS = 10;
+	// Tags a number can hide in (e.g. a client-side number format tag); colours/images/etc. never carry the KC.
+	private static final Pattern NUMERIC_TAG_PATTERN = Pattern.compile(
+		"<(?!(?:col|img|shad|str|u|br|gt|lt|lt;|gt;)\\b)[a-z]+=([0-9][0-9,.]*)>", Pattern.CASE_INSENSITIVE);
+	private static final Pattern COUNT_WITHOUT_NUMBER_PATTERN = Pattern.compile("^[A-Za-z][A-Za-z ]* from .+$");
+
+	/**
+	 * Since the 18/11/2026 game update the clan pet broadcast reaches us without the kill count
+	 * ("Gull at kills from Shellbane Gryphon") once tags are removed, although the chatbox shows it.
+	 * Keep any number that lives inside a tag before stripping the tags.
+	 */
+	static String petBroadcastText(String raw, String stripped)
+	{
+		if (raw == null) return stripped;
+		String kept = NUMERIC_TAG_PATTERN.matcher(raw).replaceAll("$1");
+		return Text.removeTags(kept).replace(' ', ' ').replaceAll("\\s+", " ").trim();
+	}
+
+	/** Adds the boss count the game just printed ("Your X kill count is: N") when the broadcast lost it. */
+	static String petMilestoneWithCount(String milestone, Integer recentCount)
+	{
+		if (milestone == null) return null;
+		String cleaned = milestone.replaceFirst("\\.$", "").trim();
+		if (recentCount != null && recentCount > 0 && COUNT_WITHOUT_NUMBER_PATTERN.matcher(cleaned).matches())
+		{
+			return String.format(java.util.Locale.ROOT, "%,d %s", recentCount, cleaned);
+		}
+		return cleaned;
 	}
 
 	@Subscribe
