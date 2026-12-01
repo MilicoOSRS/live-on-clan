@@ -98,7 +98,7 @@ public class ClanMessagesPlugin extends Plugin
 	private static final Pattern URL_PATTERN = Pattern.compile("(?i)\\b(?:https?://|twitch\\.tv/)[^\\s<>]+");
 	private static final Pattern PET_TRIGGER_PATTERN = Pattern.compile(
 		"You (?:have a funny feeling like you|feel something weird sneaking).*", Pattern.CASE_INSENSITIVE);
-	private static final Pattern PET_CLAN_PATTERN = Pattern.compile(
+	static final Pattern PET_CLAN_PATTERN =Pattern.compile(
 		"\\b(?<user>[\\w\\s]+) (?:has a funny feeling like .+ followed|feels something weird sneaking into .+ backpack|feels like .+ acquired something special): (?:(?<pet>.+) at (?<milestone>.+)|(?<petOnly>.+))",
 		Pattern.CASE_INSENSITIVE);
 	private static final Pattern PET_UNTRADEABLE_PATTERN = Pattern.compile("Untradeable drop: (.+)", Pattern.CASE_INSENSITIVE);
@@ -834,7 +834,8 @@ public class ClanMessagesPlugin extends Plugin
 			|| event.getType() == ChatMessageType.FRIENDSCHATNOTIFICATION
 			|| event.getType() == ChatMessageType.SPAM)
 		{
-			rememberLootCount(message);
+			// A kill count the game hides inside a tag (e.g. <int_0=401>) must still be read.
+			rememberLootCount(petBroadcastText(event.getMessage(), message));
 			rememberClueCompletion(message);
 			if (isPbParticipationEnabled())
 			{
@@ -907,7 +908,8 @@ public class ClanMessagesPlugin extends Plugin
 	private static final int PET_KC_MAX_TICKS = 10;
 	// Tags a number can hide in (e.g. a client-side number format tag); colours/images/etc. never carry the KC.
 	private static final Pattern NUMERIC_TAG_PATTERN = Pattern.compile(
-		"<(?!(?:col|img|shad|str|u|br|gt|lt|lt;|gt;)\\b)[a-z]+=([0-9][0-9,.]*)>", Pattern.CASE_INSENSITIVE);
+		"<(?!(?:col|img|shad|str|u|br|gt|lt|lt;|gt;)\\b)[a-z]+(?:_[0-9]+)?=([0-9][0-9,.]*)>", Pattern.CASE_INSENSITIVE);
+	private static final Pattern PARAMETER_REFERENCE_PATTERN = Pattern.compile("<([a-z]+_[0-9]+):[a-z]+>", Pattern.CASE_INSENSITIVE);
 	private static final Pattern COUNT_WITHOUT_NUMBER_PATTERN = Pattern.compile("^[A-Za-z][A-Za-z ]* from .+$");
 
 	/**
@@ -918,7 +920,21 @@ public class ClanMessagesPlugin extends Plugin
 	static String petBroadcastText(String raw, String stripped)
 	{
 		if (raw == null) return stripped;
-		String kept = NUMERIC_TAG_PATTERN.matcher(raw).replaceAll("$1");
+		String kept = raw;
+		// "<int_0=85>Baby Mole at <int_0:spacer> killcount": the number is defined once and referenced later.
+		Matcher reference = PARAMETER_REFERENCE_PATTERN.matcher(kept);
+		while (reference.find())
+		{
+			String name = reference.group(1);
+			Matcher definition = Pattern.compile("<" + Pattern.quote(name) + "=([0-9][0-9,.]*)>").matcher(kept);
+			if (definition.find())
+			{
+				String value = definition.group(1);
+				kept = kept.replace(definition.group(), "").replace(reference.group(), value);
+				reference = PARAMETER_REFERENCE_PATTERN.matcher(kept);
+			}
+		}
+		kept = NUMERIC_TAG_PATTERN.matcher(kept).replaceAll("$1");
 		return Text.removeTags(kept).replace(' ', ' ').replaceAll("\\s+", " ").trim();
 	}
 

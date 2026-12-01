@@ -442,19 +442,6 @@ final class LiveOnPanel extends JPanel
 		while (!remaining.isEmpty());
 	}
 
-	/** The text itself when it fits the card width, otherwise cut at a word and closed with an ellipsis. */
-	private static String fitToWidth(String value, int width)
-	{
-		if (value == null || textWidth(value, false) <= width) return value;
-		String cut = value;
-		while (cut.length() > 1 && textWidth(cut + "…", false) > width)
-		{
-			int space = cut.lastIndexOf(' ');
-			cut = space > 0 ? cut.substring(0, space) : cut.substring(0, cut.length() - 1);
-		}
-		return cut.trim() + "…";
-	}
-
 	private static int textWidth(String value, boolean bold)
 	{
 		JLabel label = new JLabel(value);
@@ -508,7 +495,7 @@ final class LiveOnPanel extends JPanel
 			text.add(bossLabel);
 
 			JLabel byline = new JLabel("<html><font color='" + LiveOnTheme.hex(LiveOnTheme.TEXT_MUTED) + "'>"
-				+ escapeHtml(fit(player, PLAIN_FONT, TEXT_WIDTH - textWidth(" · " + recordTime, PLAIN_FONT))) + " · " + escapeHtml(recordTime) + "</font></html>");
+				+ escapeHtml(player) + " · " + escapeHtml(recordTime) + "</font></html>");
 			byline.setToolTipText(tooltip);
 			byline.setAlignmentX(LEFT_ALIGNMENT);
 			text.add(byline);
@@ -525,7 +512,7 @@ final class LiveOnPanel extends JPanel
 			text.add(summary);
 
 			JLabel byline = new JLabel("<html><font color='" + LiveOnTheme.hex(LiveOnTheme.TEXT_MUTED) + "'>"
-				+ escapeHtml(fit(player, PLAIN_FONT, TEXT_WIDTH - textWidth(" · " + mvpValue, PLAIN_FONT))) + " · </font><font color='"
+				+ escapeHtml(player) + " · </font><font color='"
 				+ LiveOnTheme.hex(LiveOnTheme.GOLD) + "'>" + escapeHtml(mvpValue) + "</font></html>");
 			byline.setToolTipText(tooltip);
 			byline.setAlignmentX(LEFT_ALIGNMENT);
@@ -545,7 +532,7 @@ final class LiveOnPanel extends JPanel
 
 		if (!collective)
 		{
-			JLabel name = new JLabel("<html><b>" + escapeHtml(fit(player, BOLD_FONT, TEXT_WIDTH)) + "</b></html>");
+			JLabel name = new JLabel("<html><b>" + escapeHtml(player) + "</b></html>");
 			name.setForeground(LiveOnTheme.TEXT);
 			name.setToolTipText(tooltip);
 			text.add(name);
@@ -688,14 +675,9 @@ final class LiveOnPanel extends JPanel
 		JLabel who = new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'><b>" + wrapSafe(player) + "</b></div></html>");
 		who.setForeground(LiveOnTheme.TEXT);
 		who.setAlignmentX(LEFT_ALIGNMENT);
-		// One line only: a name that does not fit is shortened here (the tooltip has the full text).
-		JLabel item = new JLabel(fitToWidth(detail, CARD_TEXT_WIDTH));
-		item.setForeground(LiveOnTheme.TEXT_MUTED);
-		item.setAlignmentX(LEFT_ALIGNMENT);
 		String tooltip = "<html><b>Drop do dia</b><br>" + escapeHtml(player) + "<br>" + escapeHtml(fullDetail) + "</html>";
 		heading.setToolTipText(tooltip);
 		who.setToolTipText(tooltip);
-		item.setToolTipText(tooltip);
 		JLabel valueLabel = null;
 		if (!dropValue.isEmpty())
 		{
@@ -704,7 +686,8 @@ final class LiveOnPanel extends JPanel
 		}
 		text.add(splitLine(heading, valueLabel, tooltip));
 		if (!player.isEmpty()) text.add(who);
-		text.add(item);
+		// The item name wraps onto more lines instead of being cut with an ellipsis.
+		addWrapped(text, detail, false, LiveOnTheme.TEXT_MUTED, tooltip);
 		return text;
 	}
 
