@@ -196,6 +196,20 @@ final class DropDeliveryClient implements AutoCloseable
 							if (response.code() != 425) progress(request, Progress.FAILED);
 							scheduleRetry(request, retryRequest, destination, retryAllowed, attempt);
 						}
+						else if (isPermanentRejection(response.code(), responseBody))
+						{
+							// The same body would be refused again on every start: stop keeping it on disk.
+							trace(request, "REJECTED", destination + " status=" + response.code());
+							progress(request, Progress.CANCELLED);
+							forget(request);
+						}
+						else
+						{
+							// Kept on disk for the next recovery: a 401 ends when the membership or the account link does.
+							progress(request, Progress.FAILED);
+							String id = request.tag(String.class);
+							if (id != null) activeRecords.remove(id);
+						}
 					}
 					else
 					{
@@ -208,15 +222,28 @@ final class DropDeliveryClient implements AutoCloseable
 						progress(request, "filtered".equals(result) ? Progress.CANCELLED : Progress.ACCEPTED);
 						if (deliveredCallback != null)
 							onClientThread.accept(() -> { if (!closed.get()) deliveredCallback.accept(destination); });
-						if (outbox != null) {
-							String id = request.tag(String.class);
-							try { outbox.complete(id); if (id != null) activeRecords.remove(id); }
-							catch (IOException e) { log.warn("Unable to acknowledge persisted drop", e); }
-						}
+						forget(request);
 					}
 				}
 			}
 		});
+	}
+
+	/**
+	 * Only refusals about the content itself, and only when the clan server wrote them: a 404 or an HTML error
+	 * page can come from the hosting proxy during a deploy, and a 401 can end once the membership is updated.
+	 */
+	static boolean isPermanentRejection(int status, String body)
+	{
+		return (status == 400 || status == 413 || status == 415) && body.contains("\"error\"");
+	}
+
+	private void forget(Request request)
+	{
+		if (outbox == null) return;
+		String id = request.tag(String.class);
+		try { outbox.complete(id); if (id != null) activeRecords.remove(id); }
+		catch (IOException e) { log.warn("Unable to remove persisted drop", e); }
 	}
 
 	private void trace(Request request, String stage, String detail)

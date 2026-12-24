@@ -43,6 +43,11 @@ final class ClanMessagesPanel extends PluginPanel
 	private final JButton publishNotice = new JButton("Publicar aviso fixado");
 	private final JButton removeNotice = new JButton("Remover aviso atual");
 	private final JTextArea noticeComposer = new JTextArea(4, 20);
+	// What the server last sent to the staff forms, to tell unsaved typing from an old value.
+	private String loadedNotice = "";
+	private boolean loadedEventEnabled;
+	private String loadedEventName = "";
+	private String loadedEventMessage = "";
 	private final JLabel noticeStatus = new JLabel("Nenhum aviso carregado");
 	private final javax.swing.JCheckBox pinBroadcast = new javax.swing.JCheckBox("Fixar broadcast");
 	private final javax.swing.JToggleButton broadcastMode = new javax.swing.JToggleButton("Broadcast", true);
@@ -1188,6 +1193,7 @@ final class ClanMessagesPanel extends PluginPanel
 	void updatePbCategories(java.util.List<PbCategory> categories) { pbTab.updateCategories(categories); }
 	void beginPbRankingRequest(long generation) { pbTab.beginRankingRequest(generation); }
 	void updatePbRanking(PbRankingResponse response, long generation) { pbTab.updateRanking(response, generation); }
+	void failPbRanking(long generation) { pbTab.failRanking(generation); }
 	void setPbRefreshEnabled(boolean enabled) { pbTab.setRefreshEnabled(enabled); }
 	void setPbParticipationEnabled(boolean enabled) { pbTab.setParticipationEnabled(enabled); }
 	void setMvpEfficiency(java.util.List<MvpEfficiencyEntry> ehb, MvpEfficiencyEntry ownEhb,
@@ -1237,7 +1243,7 @@ final class ClanMessagesPanel extends PluginPanel
 			if (Boolean.TRUE.equals(message.getPinned())
 				|| (message.getPinned() instanceof Number && ((Number) message.getPinned()).intValue() != 0))
 			{
-				liveOnTab.updatePinnedNotice(message.getMessage());
+				liveOnTab.updatePinnedBroadcast(message.getMessage());
 			}
 			trimMessageHistory();
 		});
@@ -1297,10 +1303,32 @@ final class ClanMessagesPanel extends PluginPanel
 		SwingUtilities.invokeLater(() ->
 		{
 			String value = message == null ? "" : message.trim();
-			noticeComposer.setText(value);
-			noticeStatus.setText(value.isEmpty() ? "Nenhum aviso publicado" : "Aviso atual carregado");
-			liveOnTab.updatePinnedNotice(value.isEmpty() ? null : value);
+			// This runs every minute: never replace a notice the staff is still writing.
+			if (!isUnsavedDraft(noticeComposer.getText(), loadedNotice, value))
+			{
+				if (!noticeComposer.getText().equals(value)) noticeComposer.setText(value);
+				noticeStatus.setText(value.isEmpty() ? "Nenhum aviso publicado" : "Aviso atual carregado");
+			}
+			loadedNotice = value;
+			liveOnTab.updatePinnedNotice(value);
 		});
+	}
+	void clearPanelNotice()
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			noticeComposer.setText("");
+			loadedNotice = "";
+			liveOnTab.updatePinnedNotice("");
+		});
+	}
+	void updatePinnedBroadcast(String message) { liveOnTab.updatePinnedBroadcast(message); }
+
+	/** True when a field holds text that is neither what was last loaded into it nor what the server has now. */
+	static boolean isUnsavedDraft(String current, String loaded, String incoming)
+	{
+		String text = current.trim();
+		return !text.equals(loaded) && !text.equals(incoming);
 	}
 	void setPanelNoticeStatus(String text)
 	{
@@ -1310,10 +1338,20 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			if (eventName.hasFocus() || eventMessage.hasFocus()) return;
-			eventEnabled.setSelected(state != null && state.enabled);
-			eventName.setText(state == null || state.eventName == null ? "" : state.eventName);
-			eventMessage.setText(state == null || state.staffMessage == null ? "" : state.staffMessage);
+			boolean enabled = state != null && state.enabled;
+			String name = state == null || state.eventName == null ? "" : state.eventName.trim();
+			String text = state == null || state.staffMessage == null ? "" : state.staffMessage.trim();
+			// This runs every few seconds: keep the whole form while any part of it has unsaved changes.
+			boolean unsaved = (eventEnabled.isSelected() != loadedEventEnabled && eventEnabled.isSelected() != enabled)
+				|| isUnsavedDraft(eventName.getText(), loadedEventName, name)
+				|| isUnsavedDraft(eventMessage.getText(), loadedEventMessage, text);
+			if (unsaved || eventName.hasFocus() || eventMessage.hasFocus()) return;
+			loadedEventEnabled = enabled;
+			loadedEventName = name;
+			loadedEventMessage = text;
+			eventEnabled.setSelected(enabled);
+			eventName.setText(name);
+			eventMessage.setText(text);
 			eventStatus.setText(state != null && state.enabled ? "Overlay ativo" : "Overlay desativado");
 		});
 	}

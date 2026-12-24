@@ -64,6 +64,54 @@ public class DropOutboxTest
         }
     }
 
+    @Test public void onlyContentRefusedByTheClanServerIsForgotten() throws Exception
+    {
+        Object[][] cases = {
+            {400, "{\"error\": \"invalid_drop\"}", 0}, {413, "{\"error\": \"payload_too_large\"}", 0},
+            {400, "<html>proxy</html>", 1}, {404, "{\"error\": \"not_found\"}", 1},
+            {401, "{\"error\": \"unauthorized\"}", 1}, {503, "{\"error\": \"delivery_queue_full\"}", 1}
+        };
+        for (Object[] test : cases)
+        {
+            Path folder = Files.createTempDirectory("drop-outbox-refused");
+            java.util.concurrent.ScheduledExecutorService executor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+            java.util.concurrent.BlockingQueue<DropDeliveryClient.Progress> progress = new java.util.concurrent.LinkedBlockingQueue<>();
+            java.util.concurrent.CountDownLatch requested = new java.util.concurrent.CountDownLatch(1);
+            OkHttpClient http = new OkHttpClient.Builder().addInterceptor(chain -> {
+                requested.countDown();
+                return new Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code((Integer) test[0]).message("test")
+                    .body(ResponseBody.create(null, (String) test[1])).build();
+            }).build();
+            DropOutbox outbox = new DropOutbox(folder, new Gson());
+            HttpUrl base = HttpUrl.parse("https://example.invalid/");
+            Request request = new Request.Builder().url(base.resolve("stats/drops")).header("X-Live-On-Player", "Tamzz")
+                .post(RequestBody.create(MediaType.parse("application/json"), "{}")).build();
+            try (DropDeliveryClient client = new DropDeliveryClient(http, Runnable::run, executor)) {
+                client.setOutbox(outbox);
+                client.setProgressListener((sent, state) -> progress.add(state));
+                client.send(request, request, "MVP", () -> DropSessionGate.State.READY);
+                // A 413 is tried once more without the image before it counts as refused.
+                boolean refused = test[2].equals(0);
+                DropDeliveryClient.Progress state = progress.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+                while (refused && state == DropDeliveryClient.Progress.QUEUED)
+                    state = progress.poll(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertEquals(refused ? DropDeliveryClient.Progress.CANCELLED : DropDeliveryClient.Progress.QUEUED, state);
+                assertTrue(requested.await(5, java.util.concurrent.TimeUnit.SECONDS));
+                http.dispatcher().executorService().shutdown();
+                assertTrue(http.dispatcher().executorService().awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+                assertEquals("HTTP " + test[0] + " " + test[1], test[2], outbox.pending(base, "Tamzz").size());
+                assertFalse(progress.contains(DropDeliveryClient.Progress.CANCELLED));
+            } finally {
+                executor.shutdownNow();
+                try (java.util.stream.Stream<Path> files = Files.list(folder)) {
+                    for (Path file : (Iterable<Path>) files::iterator) Files.delete(file);
+                }
+                Files.delete(folder);
+            }
+        }
+    }
+
     @Test public void restartPreservesBodyIdentityAndIdempotency() throws Exception
     {
         Path folder = Files.createTempDirectory("drop-outbox-test");

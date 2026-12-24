@@ -41,6 +41,18 @@ final class WomMembership
 		return Result.NOT_A_MEMBER;
 	}
 
+	/**
+	 * The clan server only answers 200 to members of the group. Without the group role (an older server) it is an
+	 * error, never a refusal: Wise Old Man decides.
+	 */
+	static Result parseServer(Gson gson, String json)
+	{
+		ServerAnswer answer = gson.fromJson(json, ServerAnswer.class);
+		if (answer == null || answer.womRole == null || answer.womRole.trim().isEmpty())
+			throw new IllegalStateException("The server did not send the clan role");
+		return new Result(true, answer.womRole);
+	}
+
 	static boolean isStaffRole(String role)
 	{
 		if (role == null)
@@ -80,6 +92,11 @@ final class WomMembership
 			this.member = member;
 			this.role = role;
 		}
+	}
+
+	private static final class ServerAnswer
+	{
+		private String womRole;
 	}
 
 	private static final class Entry

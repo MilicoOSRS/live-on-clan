@@ -47,6 +47,8 @@ final class LiveOnPanel extends JPanel
 	private final JTextField twitch = new JTextField();
 	private final JLabel status = new JLabel(" ");
 	private final JLabel pinnedNotice = new JLabel("<html><font color='#ff981f'>&#128204; Aviso</font><br><font color='#a0a0a0'>Nenhum aviso fixado.</font></html>");
+	private String panelNotice;
+	private String pinnedBroadcast;
 	private final JPanel recentActivities = new JPanel();
 	private final Set<String> expandedActivities = new HashSet<>();
 	private List<RecentActivity> currentActivities = Collections.emptyList();
@@ -186,11 +188,28 @@ final class LiveOnPanel extends JPanel
 		});
 	}
 
+	/** The panel notice comes first; without one, the pinned broadcast is shown. */
 	void updatePinnedNotice(String message)
 	{
-		SwingUtilities.invokeLater(() -> pinnedNotice.setText(message == null || message.trim().isEmpty()
+		SwingUtilities.invokeLater(() -> { panelNotice = message; showPinnedNotice(); });
+	}
+
+	void updatePinnedBroadcast(String message)
+	{
+		SwingUtilities.invokeLater(() -> { pinnedBroadcast = message; showPinnedNotice(); });
+	}
+
+	static String visibleNotice(String panelNotice, String pinnedBroadcast)
+	{
+		return panelNotice == null || panelNotice.trim().isEmpty() ? pinnedBroadcast : panelNotice;
+	}
+
+	private void showPinnedNotice()
+	{
+		String message = visibleNotice(panelNotice, pinnedBroadcast);
+		pinnedNotice.setText(message == null || message.trim().isEmpty()
 			? "<html><font color='#ff981f'>&#128204; Aviso</font><br><font color='#a0a0a0'>Nenhum aviso fixado.</font></html>"
-			: "<html><font color='#ff981f'>&#128204; Aviso</font><br><div style='width:135px'>" + escapeHtml(message.trim()) + "</div></html>"));
+			: "<html><font color='#ff981f'>&#128204; Aviso</font><br><div style='width:135px'>" + escapeHtml(message.trim()) + "</div></html>");
 	}
 
 	private static String escapeHtml(String value)
@@ -204,7 +223,7 @@ final class LiveOnPanel extends JPanel
 		{
 			if (java.util.Objects.equals(activityKeyOrNull(dropOfDay), activityKeyOrNull(drop))) return;
 			dropOfDay = drop;
-			updateRecent(currentActivities);
+			showRecent(currentActivities);
 		});
 	}
 
@@ -215,123 +234,126 @@ final class LiveOnPanel extends JPanel
 
 	void updateRecent(List<RecentActivity> activities)
 	{
-		SwingUtilities.invokeLater(() ->
+		SwingUtilities.invokeLater(() -> showRecent(activities));
+	}
+
+	/** Draws at once, on the Swing thread: drawing later could put an older list over one that has just arrived. */
+	private void showRecent(List<RecentActivity> activities)
+	{
+		recentActivities.removeAll();
+		List<RecentActivity> displayed = activities == null ? new ArrayList<>() : new ArrayList<>(activities);
+		displayed.removeIf(activity -> activity == null || !isFeedActivity(activity.type));
+		if (displayed.size() > 10) displayed = new ArrayList<>(displayed.subList(0, 10));
+		// Same drop the site highlights, always first.
+		if (dropOfDay != null) displayed.add(0, dropOfDay);
+		currentActivities = new ArrayList<>(displayed);
+		currentActivities.removeIf(activity -> RecentActivity.DROP_OF_DAY.equals(activity.type));
+		Set<String> visibleKeys = new HashSet<>();
+		for (RecentActivity activity : displayed) visibleKeys.add(activityKey(activity));
+		expandedActivities.retainAll(visibleKeys);
+		if (displayed.isEmpty())
 		{
-			recentActivities.removeAll();
-			List<RecentActivity> displayed = activities == null ? new ArrayList<>() : new ArrayList<>(activities);
-			displayed.removeIf(activity -> activity == null || !isFeedActivity(activity.type));
-			if (displayed.size() > 10) displayed = new ArrayList<>(displayed.subList(0, 10));
-			// Same drop the site highlights, always first.
-			if (dropOfDay != null) displayed.add(0, dropOfDay);
-			currentActivities = new ArrayList<>(displayed);
-			currentActivities.removeIf(activity -> RecentActivity.DROP_OF_DAY.equals(activity.type));
-			Set<String> visibleKeys = new HashSet<>();
-			for (RecentActivity activity : displayed) visibleKeys.add(activityKey(activity));
-			expandedActivities.retainAll(visibleKeys);
-			if (displayed.isEmpty())
+			JLabel empty = new JLabel("Nenhuma atividade recente.");
+			empty.setForeground(LiveOnTheme.TEXT_MUTED);
+			empty.setBorder(BorderFactory.createEmptyBorder(8, 4, 8, 4));
+			recentActivities.add(empty);
+		}
+		else
+		{
+		int rowIndex = 0;
+		for (RecentActivity activity : displayed)
+		{
+			JPanel row = new JPanel(new BorderLayout(7, 0));
+			row.setAlignmentX(LEFT_ALIGNMENT);
+			Color accent = activityAccent(activity.type);
+			// Subtle zebra striping so consecutive cards stay easy to tell apart.
+			row.setBackground(rowIndex % 2 == 0 ? LiveOnTheme.CARD : LiveOnTheme.CARD_HOVER);
+			rowIndex++;
+			String icon = "MVP_LEADER".equals(activity.type) || "MVP_WINNER".equals(activity.type) ? "\u265B"
+				: "DROP_MILESTONE".equals(activity.type) || RecentActivity.DROP_OF_DAY.equals(activity.type)
+					? "\u25C6" : "\u25B2";
+			boolean isClanRecord = "CLAN_RECORD".equals(activity.type);
+			// The card border follows the activity accent, but the trophy itself always
+			// stays gold - only the border should track the (now neutral) record color.
+			JLabel marker = isClanRecord
+				? new JLabel(LiveOnTheme.trophyIcon(LiveOnTheme.GOLD, 14))
+				: new JLabel(icon);
+			applyActivityIcon(marker, activity);
+			if (!isClanRecord) marker.setForeground(accent);
+			marker.setVerticalAlignment(JLabel.TOP);
+			marker.setBorder(BorderFactory.createEmptyBorder(1, 0, 0, 0));
+			String player = activity.player_name == null ? "" : activity.player_name;
+			String detail = activity.title == null ? "Atividade registrada" : activity.title;
+			String recordTime = "";
+			String mvpValue = "";
+			if ("CLAN_RECORD".equals(activity.type))
 			{
-				JLabel empty = new JLabel("Nenhuma atividade recente.");
-				empty.setForeground(LiveOnTheme.TEXT_MUTED);
-				empty.setBorder(BorderFactory.createEmptyBorder(8, 4, 8, 4));
-				recentActivities.add(empty);
+				Matcher timeMatcher = RECORD_TIME_PATTERN.matcher(detail);
+				if (timeMatcher.find())
+				{
+					recordTime = timeMatcher.group(1);
+					detail = detail.substring(0, timeMatcher.start()).trim();
+				}
+				detail = detail.replaceFirst("(?i)^novo recorde\\s+em\\s+",
+					"Novo melhor tempo do clã em ");
+				detail = detail.replaceFirst("(?i)^novo melhor tempo\\s+em\\s+",
+					"Novo melhor tempo do clã em ");
 			}
-			else
+			else if ("MVP_LEADER".equals(activity.type) || "MVP_WINNER".equals(activity.type))
 			{
-			int rowIndex = 0;
-			for (RecentActivity activity : displayed)
+				int valueSeparator = detail.lastIndexOf(" · ");
+				if (valueSeparator > 0 && valueSeparator + 3 < detail.length())
+				{
+					mvpValue = detail.substring(valueSeparator + 3).trim();
+					detail = detail.substring(0, valueSeparator).trim();
+				}
+			}
+			boolean collective = player.isEmpty();
+			boolean clanRecord = "CLAN_RECORD".equals(activity.type);
+			String key = activityKey(activity);
+			// Records and player-less announcements always wrap: the one-line label cut them at ~28 chars.
+			boolean pinnedDrop = RecentActivity.DROP_OF_DAY.equals(activity.type);
+			boolean alwaysWrapped = clanRecord || collective || pinnedDrop;
+			boolean expanded = alwaysWrapped || expandedActivities.contains(key);
+			boolean expandable = !alwaysWrapped && activityNeedsExpansion(
+				player, detail, mvpValue, collective, clanRecord);
+			RecentActivity.Card card = activity.card != null && activity.card.isUsable(activity.type)
+				? activity.card : null;
+			boolean cardLayout = card != null;
+			JPanel text = pinnedDrop
+				? createDropOfDayText(player, detail)
+				: cardLayout ? createCardText(activity.type, card)
+				: createActivityText(player, detail, recordTime, mvpValue, collective, clanRecord, expanded);
+			int collapsedHeight = 49;
+			int rowHeight = expanded || cardLayout
+				? Math.max(collapsedHeight, text.getPreferredSize().height + 14) : collapsedHeight;
+			row.setPreferredSize(new Dimension(210, rowHeight));
+			row.setMaximumSize(new Dimension(Integer.MAX_VALUE, rowHeight));
+			row.add(marker, BorderLayout.WEST);
+			row.add(text, BorderLayout.CENTER);
+			if (expandable && !cardLayout)
 			{
-				JPanel row = new JPanel(new BorderLayout(7, 0));
-				row.setAlignmentX(LEFT_ALIGNMENT);
-				Color accent = activityAccent(activity.type);
-				// Subtle zebra striping so consecutive cards stay easy to tell apart.
-				row.setBackground(rowIndex % 2 == 0 ? LiveOnTheme.CARD : LiveOnTheme.CARD_HOVER);
-				rowIndex++;
-				String icon = "MVP_LEADER".equals(activity.type) || "MVP_WINNER".equals(activity.type) ? "\u265B"
-					: "DROP_MILESTONE".equals(activity.type) || RecentActivity.DROP_OF_DAY.equals(activity.type)
-						? "\u25C6" : "\u25B2";
-				boolean isClanRecord = "CLAN_RECORD".equals(activity.type);
-				// The card border follows the activity accent, but the trophy itself always
-				// stays gold - only the border should track the (now neutral) record color.
-				JLabel marker = isClanRecord
-					? new JLabel(LiveOnTheme.trophyIcon(LiveOnTheme.GOLD, 14))
-					: new JLabel(icon);
-				applyActivityIcon(marker, activity);
-				if (!isClanRecord) marker.setForeground(accent);
-				marker.setVerticalAlignment(JLabel.TOP);
-				marker.setBorder(BorderFactory.createEmptyBorder(1, 0, 0, 0));
-				String player = activity.player_name == null ? "" : activity.player_name;
-				String detail = activity.title == null ? "Atividade registrada" : activity.title;
-				String recordTime = "";
-				String mvpValue = "";
-				if ("CLAN_RECORD".equals(activity.type))
+				Runnable toggleActivity = () ->
 				{
-					Matcher timeMatcher = RECORD_TIME_PATTERN.matcher(detail);
-					if (timeMatcher.find())
-					{
-						recordTime = timeMatcher.group(1);
-						detail = detail.substring(0, timeMatcher.start()).trim();
-					}
-					detail = detail.replaceFirst("(?i)^novo recorde\\s+em\\s+",
-						"Novo melhor tempo do clã em ");
-					detail = detail.replaceFirst("(?i)^novo melhor tempo\\s+em\\s+",
-						"Novo melhor tempo do clã em ");
-				}
-				else if ("MVP_LEADER".equals(activity.type) || "MVP_WINNER".equals(activity.type))
-				{
-					int valueSeparator = detail.lastIndexOf(" · ");
-					if (valueSeparator > 0 && valueSeparator + 3 < detail.length())
-					{
-						mvpValue = detail.substring(valueSeparator + 3).trim();
-						detail = detail.substring(0, valueSeparator).trim();
-					}
-				}
-				boolean collective = player.isEmpty();
-				boolean clanRecord = "CLAN_RECORD".equals(activity.type);
-				String key = activityKey(activity);
-				// Records and player-less announcements always wrap: the one-line label cut them at ~28 chars.
-				boolean pinnedDrop = RecentActivity.DROP_OF_DAY.equals(activity.type);
-				boolean alwaysWrapped = clanRecord || collective || pinnedDrop;
-				boolean expanded = alwaysWrapped || expandedActivities.contains(key);
-				boolean expandable = !alwaysWrapped && activityNeedsExpansion(
-					player, detail, mvpValue, collective, clanRecord);
-				RecentActivity.Card card = activity.card != null && activity.card.isUsable(activity.type)
-					? activity.card : null;
-				boolean cardLayout = card != null;
-				JPanel text = pinnedDrop
-					? createDropOfDayText(player, detail)
-					: cardLayout ? createCardText(activity.type, card)
-					: createActivityText(player, detail, recordTime, mvpValue, collective, clanRecord, expanded);
-				int collapsedHeight = 49;
-				int rowHeight = expanded || cardLayout
-					? Math.max(collapsedHeight, text.getPreferredSize().height + 14) : collapsedHeight;
-				row.setPreferredSize(new Dimension(210, rowHeight));
-				row.setMaximumSize(new Dimension(Integer.MAX_VALUE, rowHeight));
-				row.add(marker, BorderLayout.WEST);
-				row.add(text, BorderLayout.CENTER);
-				if (expandable && !cardLayout)
-				{
-					Runnable toggleActivity = () ->
-					{
-						if (!expandedActivities.remove(key)) expandedActivities.add(key);
-						updateRecent(currentActivities);
-					};
-					JButton toggle = new JButton(new ActivityToggleIcon(expanded));
-					toggle.setToolTipText(expanded ? "Recolher atividade" : "Expandir atividade");
-					toggle.setMargin(new java.awt.Insets(0, 1, 0, 1));
-					toggle.setFocusable(false);
-					toggle.setPreferredSize(new Dimension(22, 22));
-					toggle.addActionListener(event -> toggleActivity.run());
-					row.add(toggle, BorderLayout.EAST);
-					makeClickable(row, toggleActivity);
-				}
-				LiveOnTheme.roundCard(row, accent, new java.awt.Insets(6, 8, 6, 5));
-				recentActivities.add(row);
-				recentActivities.add(javax.swing.Box.createVerticalStrut(4));
+					if (!expandedActivities.remove(key)) expandedActivities.add(key);
+					showRecent(currentActivities);
+				};
+				JButton toggle = new JButton(new ActivityToggleIcon(expanded));
+				toggle.setToolTipText(expanded ? "Recolher atividade" : "Expandir atividade");
+				toggle.setMargin(new java.awt.Insets(0, 1, 0, 1));
+				toggle.setFocusable(false);
+				toggle.setPreferredSize(new Dimension(22, 22));
+				toggle.addActionListener(event -> toggleActivity.run());
+				row.add(toggle, BorderLayout.EAST);
+				makeClickable(row, toggleActivity);
 			}
-			}
-			recentActivities.revalidate();
-			recentActivities.repaint();
-		});
+			LiveOnTheme.roundCard(row, accent, new java.awt.Insets(6, 8, 6, 5));
+			recentActivities.add(row);
+			recentActivities.add(javax.swing.Box.createVerticalStrut(4));
+		}
+		}
+		recentActivities.revalidate();
+		recentActivities.repaint();
 	}
 
 	private static void makeClickable(Component component, Runnable action)

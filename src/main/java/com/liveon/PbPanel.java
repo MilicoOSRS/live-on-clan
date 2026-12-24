@@ -684,6 +684,17 @@ final class PbPanel extends JPanel
 		});
 	}
 
+	void failRanking(long generation)
+	{
+		SwingUtilities.invokeLater(() -> {
+			if (generation != latestRankingRequestGeneration) return;
+			ranking.removeAll();
+			ranking.add(centered("Não foi possível carregar o ranking. Use o botão de atualizar para tentar de novo."));
+			ranking.revalidate();
+			ranking.repaint();
+		});
+	}
+
 	void updateRanking(PbRankingResponse response, long generation)
 	{
 		SwingUtilities.invokeLater(() -> {

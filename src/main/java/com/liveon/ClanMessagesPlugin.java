@@ -252,6 +252,7 @@ public class ClanMessagesPlugin extends Plugin
 	private final java.util.Map<String, CacheEntry> womCache = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final long WOM_CACHE_TTL_SECONDS = 3600; // 1 hour
 	private static final long WOM_NEGATIVE_CACHE_TTL_SECONDS = 60;
+	private static final long MEMBERSHIP_TIMEOUT_SECONDS = 10;
 	private volatile okhttp3.Call currentWomCall = null;
 	private static final int VERIFY_COOLDOWN_SECONDS = 30;
 	private static final long RANK_BANK_SETTLE_MILLIS = 1000L;
@@ -3200,7 +3201,7 @@ public class ClanMessagesPlugin extends Plugin
 		payload.put("world", client.getWorld());
 		payload.put("extra", extra);
 
-		Request requestTemplate = discordNotificationRequest(RequestBody.create(JSON, ""), true);
+		Request requestTemplate = bingoNotificationRequest(RequestBody.create(JSON, ""));
 		deliverDiscordNotification(requestTemplate, payload, embed, screenshot,
 			DISCORD_LOOT_ATTACHMENT, "Bingo drop notification");
 	}
@@ -3550,14 +3551,12 @@ public class ClanMessagesPlugin extends Plugin
 		return result;
 	}
 
-	private void sendPetNotification(String playerName, String petName, String milestone, String gameMessage,
-		boolean duplicate, boolean backpack, Boolean previouslyOwned, java.awt.Image screenshot)
+	private void sendPetNotification(String account, String playerName, String petName, String milestone,
+		String gameMessage, boolean duplicate, boolean backpack, Boolean previouslyOwned, java.awt.Image screenshot)
 	{
-		if (screenshot == null)
-		{
-			log.debug("Discord pet notification skipped because the screenshot was unavailable");
-			return;
-		}
+		HttpUrl base = serverBaseUrl();
+		if (base == null) return;
+		String eventId = UUID.randomUUID().toString();
 		Map<String, Object> embed = new LinkedHashMap<>();
 		embed.put("title", duplicate ? "Dupe pet obtained!" : "New pet obtained!");
 		String description;
@@ -3614,7 +3613,7 @@ public class ClanMessagesPlugin extends Plugin
 		payload.put("embeds", java.util.Collections.singletonList(embed));
 		payload.put("type", "PET");
 		payload.put("playerName", playerName);
-		payload.put("idempotencyKey", UUID.randomUUID().toString());
+		payload.put("idempotencyKey", eventId);
 		payload.put("accountType", accountType());
 		payload.put("seasonalWorld", client.getWorldType().contains(WorldType.SEASONAL));
 		payload.put("dinkAccountHash", liveOnAccountHash(playerName));
@@ -3633,17 +3632,17 @@ public class ClanMessagesPlugin extends Plugin
 		if (petRarity != null) extra.put("rarity", petRarity);
 		extra.put("gameMessage", gameMessage);
 		payload.put("extra", extra);
-		Request requestTemplate = discordNotificationRequest(RequestBody.create(JSON, ""));
+		// Built for the account that got the pet: delivery waits if its membership is still being checked.
+		Request requestTemplate = new Request.Builder()
+			.url(base.newBuilder().addPathSegments("notifications/discord").build())
+			.header("X-Live-On-Player", account).header("Authorization", "LiveOnPlayer " + account)
+			.header("X-Live-On-Event", eventId)
+			.post(RequestBody.create(JSON, "")).build();
 		deliverDiscordNotification(requestTemplate, payload, embed, screenshot,
 			DISCORD_PET_ATTACHMENT, "Discord pet notification");
 	}
 
-	private Request discordNotificationRequest(RequestBody body)
-	{
-		return discordNotificationRequest(body, false);
-	}
-
-	private Request discordNotificationRequest(RequestBody body, boolean bingo)
+	private Request bingoNotificationRequest(RequestBody body)
 	{
 		HttpUrl base = serverBaseUrl();
 		if (base == null || authenticatedPlayerName == null || authenticatedPlayerName.isEmpty())
@@ -3651,7 +3650,7 @@ public class ClanMessagesPlugin extends Plugin
 			log.debug("Discord notification skipped because the clan server is not authenticated");
 			return null;
 		}
-		HttpUrl url = base.newBuilder().addPathSegments(bingo ? "notifications/bingo" : "notifications/discord").build();
+		HttpUrl url = base.newBuilder().addPathSegments("notifications/bingo").build();
 		return requestBuilder(url).post(body).build();
 	}
 
@@ -3767,9 +3766,14 @@ public class ClanMessagesPlugin extends Plugin
 			boolean backpack = pendingPetBackpack;
 			Boolean previouslyOwned = pendingPetPreviouslyOwned == null ? Boolean.TRUE : pendingPetPreviouslyOwned;
 			resetPendingPet();
-			if (config.discordDropsEnabled())
-				requestScreenshotFrame(image -> sendPetNotification(playerName, petName, milestone,
-					gameMessage, duplicate, backpack, previouslyOwned, image));
+			String account = localRecordAccount();
+			DropFrameCapture capture = dropFrameCapture;
+			// Same capture as drops: a missing frame sends the pet without an image instead of losing it.
+			if (capture != null && canCaptureOwnRecord(config.discordDropsEnabled()))
+				capture.capture(() -> config.enabled() && config.discordDropsEnabled()
+					? DropSessionGate.State.READY : DropSessionGate.State.CANCEL,
+					image -> sendPetNotification(account, playerName, petName, milestone,
+						gameMessage, duplicate, backpack, previouslyOwned, image));
 		}
 		if (clanLiveBadgeDecorator != null)
 		{
@@ -4858,6 +4862,11 @@ public class ClanMessagesPlugin extends Plugin
 						lastMessageId);
 					if (received != null)
 					{
+						// Every answer lists the message pinned right now, so its absence means it was unpinned.
+						String pinnedBroadcast = null;
+						for (ClanMessage message : received)
+							if (isPinnedValue(message.getPinned())) pinnedBroadcast = message.getMessage();
+						if (panel != null) panel.updatePinnedBroadcast(pinnedBroadcast);
 						for (ClanMessage message : received)
 						{
 							if (message.getId() != null)
@@ -5130,7 +5139,7 @@ public class ClanMessagesPlugin extends Plugin
 				{
 					if (panel != null) panel.setPanelNoticeStatus(
 						response.isSuccessful() ? "Aviso removido" : "Erro " + response.code());
-					if (response.isSuccessful() && panel != null) panel.updatePanelNotice("");
+					if (response.isSuccessful() && panel != null) panel.clearPanelNotice();
 				}
 			}
 		});
@@ -5706,6 +5715,7 @@ public class ClanMessagesPlugin extends Plugin
 			{
 				if (requestGeneration != pbRankingRequestGeneration.get()) return;
 				log.debug("Unable to fetch PB ranking", exception);
+				if (panel != null) panel.failPbRanking(requestGeneration);
 			}
 			@Override public void onResponse(okhttp3.Call call, Response response) throws IOException
 			{
@@ -5715,6 +5725,7 @@ public class ClanMessagesPlugin extends Plugin
 					if (!response.isSuccessful() || response.body() == null)
 					{
 						log.debug("PB ranking returned HTTP {}", response.code());
+						if (panel != null) panel.failPbRanking(requestGeneration);
 						return;
 					}
 					PbRankingResponse parsed = gson.fromJson(response.body().string(), PbRankingResponse.class);
@@ -6636,7 +6647,21 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			{
 				previousCall.cancel();
 			}
-			HttpUrl womUrl = new HttpUrl.Builder()
+			// The clan server already keeps the member list, so opening the game does not depend on Wise Old Man.
+			// The Verify button asks Wise Old Man first, which sees a role changed minutes ago.
+			checkMembership(rsn, verificationGeneration, !manual, true);
+		});
+	}
+
+	/** Client thread. Asks one source and, when it cannot confirm the member, the other one. */
+	private void checkMembership(String rsn, long verificationGeneration, boolean preferServer, boolean canAskOther)
+	{
+		HttpUrl base = serverBaseUrl();
+		boolean askServer = preferServer && base != null;
+		Request request = askServer
+			? new Request.Builder().url(base.newBuilder().addPathSegments("auth/me").build())
+				.header("X-Live-On-Player", rsn).header("Authorization", "LiveOnPlayer " + rsn).get().build()
+			: new Request.Builder().url(new HttpUrl.Builder()
 				.scheme("https")
 				.host("api.wiseoldman.net")
 				.addPathSegment("v2")
@@ -6644,67 +6669,73 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 				.addPathSegment(rsn)
 				.addPathSegment("groups")
 				.addQueryParameter("limit", "50")
-				.build();
-			okhttp3.Call call = okHttpClient.newCall(new Request.Builder()
-				.url(womUrl)
+				.build())
 				.header("Accept", "application/json")
 				.header("User-Agent", WOM_USER_AGENT)
 				.get()
-				.build());
-			currentWomCall = call;
-			call.enqueue(new okhttp3.Callback()
+				.build();
+		String source = askServer ? "Clan server" : "WOM";
+		okhttp3.Call call = okHttpClient.newCall(request);
+		call.timeout().timeout(MEMBERSHIP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+		currentWomCall = call;
+		call.enqueue(new okhttp3.Callback()
+		{
+			@Override public void onFailure(okhttp3.Call failed, IOException exception)
 			{
-				@Override public void onFailure(okhttp3.Call failed, IOException exception)
-				{
-					complete(null, exception);
-				}
+				complete(null, exception);
+			}
 
-				@Override public void onResponse(okhttp3.Call completed, Response response)
+			@Override public void onResponse(okhttp3.Call completed, Response response)
+			{
+				try (Response ignored = response)
 				{
-					try (Response ignored = response)
+					if (!response.isSuccessful() || response.body() == null)
+						throw new IOException(source + " HTTP " + response.code());
+					String body = response.body().string();
+					if (body.trim().isEmpty() || "null".equals(body.trim()))
+						throw new IOException("Empty membership response");
+					complete(askServer ? WomMembership.parseServer(gson, body) : WomMembership.parse(gson, body), null);
+				}
+				catch (IOException | RuntimeException exception) { complete(null, exception); }
+			}
+
+			private void complete(WomMembership.Result result, Exception failure)
+			{
+				clientThread.invokeLater(() -> {
+					if (currentWomCall != call) return;
+					currentWomCall = null;
+					if (!config.enabled() || verificationGeneration != connectionSessionGeneration.get()
+						|| client.getLocalPlayer() == null || !rsn.equalsIgnoreCase(
+							WomMembership.normalizePlayerName(client.getLocalPlayer().getName())))
 					{
-						if (!response.isSuccessful() || response.body() == null)
-							throw new IOException("WOM HTTP " + response.code());
-						String body = response.body().string();
-						if (body.trim().isEmpty() || "null".equals(body.trim()))
-							throw new IOException("Empty WOM membership response");
-						complete(WomMembership.parse(gson, body), null);
+						membershipRecovery.stale(System.currentTimeMillis());
+						return;
 					}
-					catch (IOException | RuntimeException exception) { complete(null, exception); }
-				}
-
-				private void complete(WomMembership.Result result, Exception failure)
-				{
-					clientThread.invokeLater(() -> {
-						if (currentWomCall != call || call.isCanceled()) return;
-						currentWomCall = null;
-						if (!config.enabled() || verificationGeneration != connectionSessionGeneration.get()
-							|| client.getLocalPlayer() == null || !rsn.equalsIgnoreCase(
-								WomMembership.normalizePlayerName(client.getLocalPlayer().getName())))
-						{
-							membershipRecovery.stale(System.currentTimeMillis());
-							return;
+					if (failure != null && canAskOther)
+					{
+						log.debug("{} did not confirm the membership; asking the other source", source, failure);
+						checkMembership(rsn, verificationGeneration, !askServer, false);
+						return;
+					}
+					if (failure != null)
+					{
+						log.debug("Membership unavailable; retaining pending drops and retrying verification", failure);
+						authenticatedPlayerName = "";
+						isStaff = false;
+						membershipRecovery.failed(System.currentTimeMillis());
+						if (panel != null) {
+							panel.setAuthenticated(false, false);
+							panel.setAccessMessage("Verificação temporariamente indisponível. Tentando novamente...");
+							panel.startVerifyCooldown(VERIFY_COOLDOWN_SECONDS);
 						}
-						if (failure != null)
-						{
-							log.debug("WOM unavailable; retaining pending drops and retrying verification", failure);
-							authenticatedPlayerName = "";
-							isStaff = false;
-							membershipRecovery.failed(System.currentTimeMillis());
-							if (panel != null) {
-								panel.setAuthenticated(false, false);
-								panel.setAccessMessage("Verificação temporariamente indisponível. Tentando novamente...");
-								panel.startVerifyCooldown(VERIFY_COOLDOWN_SECONDS);
-							}
-							return;
-						}
-						long ttl = result.member ? WOM_CACHE_TTL_SECONDS : WOM_NEGATIVE_CACHE_TTL_SECONDS;
-						womCache.put(key, new CacheEntry(result.member, result.role,
-							System.currentTimeMillis() + ttl * 1000L));
-						verifyToken();
-					});
-				}
-			});
+						return;
+					}
+					long ttl = result.member ? WOM_CACHE_TTL_SECONDS : WOM_NEGATIVE_CACHE_TTL_SECONDS;
+					womCache.put(rsn.toLowerCase(java.util.Locale.ROOT), new CacheEntry(result.member, result.role,
+						System.currentTimeMillis() + ttl * 1000L));
+					verifyToken();
+				});
+			}
 		});
 	}
 
@@ -7040,7 +7071,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 
 	private void declineRankRequest(RankRequestsPanel.RankRequest request)
 	{
-		resolveRankRequest(request, "DECLINED");
+		resolveRankRequest(request, "DECLINED", null);
 	}
 
 	private static String rankRequestKey(String message)
@@ -7060,7 +7091,8 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			+ (rankName == null ? "" : rankName.trim().toLowerCase(java.util.Locale.ROOT));
 	}
 
-	private void resolveRankRequest(RankRequestsPanel.RankRequest request, String decision)
+	/** Runs onResolved only once the server has recorded the decision. */
+	private void resolveRankRequest(RankRequestsPanel.RankRequest request, String decision, Runnable onResolved)
 	{
 		if (request == null || !isStaff)
 		{
@@ -7108,6 +7140,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 							? "Solicitação recusada"
 							: "Solicitação aceita");
 					}
+					if (onResolved != null) onResolved.run();
 					fetchRankRequests();
 				}
 			}
@@ -7175,12 +7208,18 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		map.put("playerName", rsnName);
 		RequestBody body = RequestBody.create(JSON, gson.toJson(map));
 		Request publishRequest = requestBuilder(base.newBuilder().addPathSegment("messages").build()).post(body).build();
+		// Accept first: a refused or already handled request must never be announced as a promotion.
+		resolveRankRequest(request, "ACCEPTED", () -> publishPromotion(publishRequest, message));
+	}
+
+	private void publishPromotion(Request publishRequest, String message)
+	{
 		okHttpClient.newCall(publishRequest).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
 				log.debug("Unable to publish promotion message", exception);
-				if (panel != null) panel.setRankRequestsStatus("Falha ao publicar promoção");
+				if (panel != null) panel.setRankRequestsStatus("Aceita, mas o anúncio falhou");
 			}
 
 			@Override public void onResponse(okhttp3.Call call, Response response) throws IOException
@@ -7190,13 +7229,12 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 					String responseBody = response.body() == null ? "" : response.body().string();
 					if (!response.isSuccessful())
 					{
-						if (panel != null) panel.setRankRequestsStatus("Erro " + response.code());
+						if (panel != null) panel.setRankRequestsStatus("Aceita, mas o anúncio falhou (" + response.code() + ")");
 						log.debug("Unable to publish promotion message: code={} body={}", response.code(), responseBody);
 						return;
 					}
 					if (panel != null) panel.setRankRequestsStatus("Promo\u00E7\u00E3o publicada no clan channel");
 					displayPublishedMessage(responseBody, "Staff", message, "CLAN", false);
-					resolveRankRequest(request, "ACCEPTED");
 					scheduleMessageRefresh();
 					fetchSentMessages();
 				}

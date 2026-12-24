@@ -88,4 +88,28 @@ public class LiveOnPanelTest
 		assertFalse(joined, joined.contains("(4.6B)"));
 		assertFalse(joined, joined.contains("…"));
 	}
+
+	@Test
+	public void theFeedStaysWhenTheDropOfTheDayArrivesTogetherWithIt() throws Exception
+	{
+		LiveOnPanel[] panel = new LiveOnPanel[1];
+		javax.swing.SwingUtilities.invokeAndWait(() ->
+			panel[0] = new LiveOnPanel(() -> { }, (name, channel) -> { }, id -> { }));
+		RecentActivity promotion = new RecentActivity();
+		promotion.type = "PROMOTION";
+		promotion.player_name = "Gleuber";
+		promotion.title = "Promovido a Major";
+		// Both answers of one poll reach the Swing thread before it draws either of them.
+		javax.swing.SwingUtilities.invokeAndWait(() ->
+		{
+			panel[0].updateDropOfDay(RecentActivity.noDropToday());
+			panel[0].updateRecent(java.util.Collections.singletonList(promotion));
+		});
+		for (int turn = 0; turn < 3; turn++) javax.swing.SwingUtilities.invokeAndWait(() -> { });
+		List<String> texts = new ArrayList<>();
+		collectText(panel[0], texts);
+		String joined = String.join("|", texts);
+		assertTrue(joined, joined.contains("Gleuber"));
+		assertTrue(joined, joined.contains("Seja o primeiro"));
+	}
 }
