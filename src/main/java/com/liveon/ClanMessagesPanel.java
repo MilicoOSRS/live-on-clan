@@ -53,6 +53,11 @@ final class ClanMessagesPanel extends PluginPanel
 	private final javax.swing.JToggleButton broadcastMode = new javax.swing.JToggleButton("Broadcast", true);
 	private final javax.swing.JToggleButton clanMode = new javax.swing.JToggleButton("Clan channel");
 	private final JLabel status = new JLabel("Desconectado");
+	private final JPanel linkRow = new JPanel(new BorderLayout(0, 4));
+	private final JLabel linkText = new JLabel("", SwingConstants.CENTER);
+	private final JButton linkButton = new JButton();
+	private AccountLink.State linkState = AccountLink.State.HIDDEN;
+	private Runnable linkAction = () -> {};
 	private final JLabel footerStatus = new JLabel("Desconectado", SwingConstants.CENTER);
 	private final java.awt.CardLayout mainCardsLayout = new java.awt.CardLayout();
 	private final JPanel mainCards = new JPanel(mainCardsLayout);
@@ -236,6 +241,13 @@ final class ClanMessagesPanel extends PluginPanel
 		links.add(wom, cell);
 		footerStatus.setForeground(new java.awt.Color(165, 165, 165));
 		footerStatus.setBorder(BorderFactory.createEmptyBorder(2, 0, 0, 0));
+		linkButton.setMargin(new java.awt.Insets(3, 6, 3, 6));
+		linkButton.addActionListener(event -> linkAction.run());
+		linkRow.setBorder(BorderFactory.createEmptyBorder(0, 0, 5, 0));
+		linkRow.add(linkText, BorderLayout.CENTER);
+		linkRow.add(linkButton, BorderLayout.SOUTH);
+		linkRow.setVisible(false);
+		footer.add(linkRow, BorderLayout.NORTH);
 		footer.add(links, BorderLayout.CENTER);
 		footer.add(footerStatus, BorderLayout.SOUTH);
 		return footer;
@@ -1039,6 +1051,7 @@ final class ClanMessagesPanel extends PluginPanel
 		SwingUtilities.invokeLater(() ->
 		{
 			authenticatedView = authenticated; staffView = staff;
+			refreshLinkRow();
 			if (!authenticated) bingoVisible = false;
 			mvpTab.setStaff(authenticated && staff);
 			staffGear.setVisible(authenticated && staff);
@@ -1119,6 +1132,55 @@ final class ClanMessagesPanel extends PluginPanel
 			accessTab.revalidate();
 			accessTab.repaint();
 		});
+	}
+
+	void setLinkAction(Runnable action)
+	{
+		linkAction = action;
+	}
+
+	/** Any thread. {@code detail} is the code to confirm while waiting, otherwise why the last attempt stopped. */
+	void setAccountLink(AccountLink.State state, String detail)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			boolean justLinked = state == AccountLink.State.LINKED && linkState == AccountLink.State.WAITING;
+			linkState = state;
+			String text = detail;
+			String color = LiveOnTheme.hex(LiveOnTheme.ORANGE);
+			String button = "Linkar ao Discord";
+			if (state == AccountLink.State.REQUIRED)
+			{
+				if (text.isEmpty()) text = "Plugin não linkado neste PC. Seus drops ficam guardados aqui até você linkar.";
+				button = "Linkar ao Discord";
+			}
+			else if (state == AccountLink.State.WAITING)
+			{
+				text = detail.isEmpty() ? "Gerando o código..." : "Confirme no site o código <b>" + detail + "</b>";
+				button = "Gerar outro código";
+			}
+			else if (justLinked)
+			{
+				text = "Plugin linkado ao seu Discord";
+				color = LiveOnTheme.hex(LiveOnTheme.GREEN);
+			}
+			linkText.setText("<html><div style='width:150px;text-align:center'><font color='" + color + "'>" + text
+				+ "</font></div></html>");
+			linkText.setVisible(!text.isEmpty());
+			linkButton.setText(button);
+			linkButton.setToolTipText("<html>Depois de linkar, ninguém consegue usar só o seu nick<br>"
+				+ "para enviar drops ou agir como staff no seu lugar.</html>");
+			linkButton.setVisible(state != AccountLink.State.LINKED);
+			linkRow.putClientProperty("needed", state != AccountLink.State.HIDDEN && (state != AccountLink.State.LINKED || justLinked));
+			refreshLinkRow();
+		});
+	}
+
+	private void refreshLinkRow()
+	{
+		linkRow.setVisible(authenticatedView && Boolean.TRUE.equals(linkRow.getClientProperty("needed")));
+		revalidate();
+		repaint();
 	}
 
 	void setAuthenticatedPlayer(String playerName)

@@ -275,6 +275,9 @@ public class ClanMessagesPlugin extends Plugin
 	private ClanBadgeOverlay clanBadgeOverlay;
 	private ManualBingoClient manualBingo;
 	private SyncClient syncClient;
+	/** RuneLite's client plus the account key on requests to the clan server. */
+	private OkHttpClient clanHttp;
+	private AccountLink accountLink;
 	private final AtomicBoolean pbCategoriesFetchInFlight = new AtomicBoolean(false);
 	private final AtomicLong pbRankingRequestGeneration = new AtomicLong();
 	private final AtomicBoolean rankRequestsFetchInFlight = new AtomicBoolean(false);
@@ -419,8 +422,16 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		// Log only: journaling here could loop if the failing task was the journal writer itself.
 		executor = new LoggingScheduledExecutor(failure -> log.warn("Live On background task failed", failure));
-		syncClient = new SyncClient(okHttpClient, gson);
-		dropDeliveryClient = new DropDeliveryClient(okHttpClient, clientThread, executor);
+		LinkKeys linkKeys = new LinkKeys(this::serverBaseUrl, () ->
+		{
+			AccountLink link = accountLink;
+			if (link != null) link.refresh();
+		});
+		clanHttp = okHttpClient.newBuilder().addNetworkInterceptor(linkKeys).build();
+		accountLink = new AccountLink(clanHttp, gson, executor, this::serverBaseUrl, linkKeys, LinkBrowser::browse,
+			this::onAccountLink, TimeUnit.SECONDS.toMillis(AccountLink.CHECK_SECONDS));
+		syncClient = new SyncClient(clanHttp, gson);
+		dropDeliveryClient = new DropDeliveryClient(clanHttp, clientThread, executor);
 		dropDiagnosticJournal = new DropDiagnosticJournal(
 			net.runelite.client.RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan/drop-diagnostics.log"), executor);
 		dropDeliveryClient.setDiagnosticJournal(dropDiagnosticJournal);
@@ -449,6 +460,7 @@ public class ClanMessagesPlugin extends Plugin
 				if (body == null) request.get(); else request.post(RequestBody.create(JSON, body));
 				return syncClient.newCall(request.build());
 			});
+		panel.setLinkAction(accountLink::start);
 		panel.setPbParticipationEnabled(config.pbRankingEnabled());
 
 		panel.setMvpParticipationEnabled(config.statsEnabled());
@@ -530,6 +542,7 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		verifiedAccount = "";
 		authenticatedPlayerName = "";
+		if (accountLink != null) accountLink.logout();
 		recoveryNotice.reset();
 		recoveryNoticeAccount = "";
 		queuedPbSignatures.clear();
@@ -588,6 +601,7 @@ public class ClanMessagesPlugin extends Plugin
 						currentWomCall = null;
 					}
 					authenticatedPlayerName = "";
+					accountLink.logout();
 					verifiedAccount = "";
 					isStaff = false;
 					isDeputyOwner = false;
@@ -1646,10 +1660,11 @@ public class ClanMessagesPlugin extends Plugin
 
 	private DropSessionGate.State recordDeliveryState(String account, boolean featureEnabled)
 	{
-		return RecordDeliveryGate.evaluate(account, localRecordAccount(), authenticatedPlayerName,
+		DropSessionGate.State state = RecordDeliveryGate.evaluate(account, localRecordAccount(), authenticatedPlayerName,
 			config.enabled() && featureEnabled, isTemporaryLootWorld(),
 			account != null && account.equalsIgnoreCase(verifiedAccount) && membershipRecovery.rejected(),
 			client.getGameState());
+		return state == DropSessionGate.State.READY && accountLink.blocks() ? DropSessionGate.State.WAIT : state;
 	}
 
 	private void onDeliveryProgress(Request request, DropDeliveryClient.Progress progress)
@@ -3133,6 +3148,24 @@ public class ClanMessagesPlugin extends Plugin
 		dropPayload.put("drops", validDrops);
 		dropPayload.put("source", source);
 		submitDropPayload(gson.toJson(dropPayload), 0);
+	}
+
+	/** Client thread. The key follows the account, not the nickname, so a rename does not ask for a new link. */
+	private void loginAccountLink(String rsn)
+	{
+		long accountHash = client.getAccountHash();
+		String storageKey = "linkKey." + (accountHash == -1 ? accountCacheKey(rsn) : Long.toString(accountHash));
+		accountLink.login(rsn, configManager.getConfiguration("live-on-clan-messages", storageKey),
+			key -> configManager.setConfiguration("live-on-clan-messages", storageKey, key));
+	}
+
+	/** Any thread. */
+	private void onAccountLink(AccountLink.State state, String detail)
+	{
+		ClanMessagesPanel current = panel;
+		if (current != null) current.setAccountLink(state, detail);
+		// What this computer could not deliver without the key can go now.
+		if (state == AccountLink.State.LINKED) clientThread.invokeLater(this::recoverPendingDrops);
 	}
 
 	private void recoverPendingDrops()
@@ -4777,6 +4810,8 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		HttpUrl base = serverBaseUrl();
 		if (base == null) return;
+		// The link may have been undone on the website.
+		if (withRankings && accountLink.blocks()) accountLink.refresh();
 		syncClient.batch(base, () ->
 		{
 			fetchMessages();
@@ -5125,7 +5160,7 @@ public class ClanMessagesPlugin extends Plugin
 		HttpUrl base = serverBaseUrl();
 		if (base == null) return;
 		HttpUrl url = base.newBuilder().addPathSegments("admin/panel-notice").build();
-		okHttpClient.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5442,7 +5477,7 @@ public class ClanMessagesPlugin extends Plugin
 		if (base == null) return;
 		HttpUrl url = base.newBuilder().addPathSegment("admin").addPathSegment("live-channels")
 			.addPathSegment(Integer.toString(channel.id)).build();
-		okHttpClient.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5552,7 +5587,7 @@ public class ClanMessagesPlugin extends Plugin
 		if (base == null) return;
 		HttpUrl url = base.newBuilder().addPathSegment("admin").addPathSegment("mvp-members")
 			.addPathSegment(Integer.toString(member.id)).build();
-		okHttpClient.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5634,7 +5669,7 @@ public class ClanMessagesPlugin extends Plugin
 		if (!pbCategoriesFetchInFlight.compareAndSet(false, true)) return;
 		if (panel != null) panel.setPbRefreshEnabled(false);
 		HttpUrl url = base.newBuilder().addPathSegments("stats/pb-categories").build();
-		okHttpClient.newCall(freshRequest(url)).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(freshRequest(url)).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5709,7 +5744,7 @@ public class ClanMessagesPlugin extends Plugin
 			.addQueryParameter("mode", category.mode == null ? "" : category.mode)
 			.addQueryParameter("teamSize", Integer.toString(category.team_size))
 			.addQueryParameter("timeType", category.time_type == null ? "" : category.time_type).build();
-		okHttpClient.newCall(freshRequest(url)).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(freshRequest(url)).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5914,7 +5949,7 @@ public class ClanMessagesPlugin extends Plugin
 		if (base == null) return;
 		HttpUrl.Builder builder = base.newBuilder();
 		for (String segment : path.split("/")) builder.addPathSegment(segment);
-		okHttpClient.newCall(requestBuilder(builder.build()).delete().build()).enqueue(clanTagWriteCallback(success, null));
+		clanHttp.newCall(requestBuilder(builder.build()).delete().build()).enqueue(clanTagWriteCallback(success, null));
 	}
 
 	boolean isLiveStatusVisible()
@@ -6213,7 +6248,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 				log.debug("Publish payload: {}", jsonBody);
 				RequestBody body = RequestBody.create(JSON, jsonBody);
 				Request request = requestBuilder(base.newBuilder().addPathSegment("messages").build()).post(body).build();
-		okHttpClient.newCall(request).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(request).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -6350,7 +6385,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		if (base == null) return;
 		HttpUrl url = base.newBuilder().addPathSegment("admin").addPathSegment("messages")
 			.addPathSegment(sentMessage.id).build();
-		okHttpClient.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(url).delete().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -6399,7 +6434,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		RequestBody body = RequestBody.create(JSON, gson.toJson(payload));
 		HttpUrl url = base.newBuilder().addPathSegment("admin").addPathSegment("messages")
 			.addPathSegment(sentMessage.id).addPathSegment("pin").build();
-		okHttpClient.newCall(requestBuilder(url).post(body).build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(url).post(body).build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -6466,7 +6501,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		requestPayload.put("playerName", playerName);
 		RequestBody body = RequestBody.create(JSON, gson.toJson(requestPayload));
 		Request request = requestBuilder(base.newBuilder().addPathSegment("messages").build()).post(body).build();
-		okHttpClient.newCall(request).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(request).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -6519,7 +6554,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		HttpUrl base = serverBaseUrl();
 		if (base == null) return;
 		Request request = requestBuilder(base.newBuilder().addPathSegments("rank-request/status").build()).get().build();
-		okHttpClient.newCall(request).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(request).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -6615,6 +6650,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 					canPublishBroadcast = WomMembership.canPublishBroadcast(roleName);
 					switchMessageCursorAccount(rsn);
 					authenticatedPlayerName = rsn;
+					loginAccountLink(rsn);
 					recoverPendingDrops();
 					configurePolling();
 					rankRequestStatusKnown = false;
@@ -6633,6 +6669,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 				else
 				{
 					authenticatedPlayerName = "";
+					accountLink.logout();
 					isStaff = false;
 					isDeputyOwner = false;
 					canPublishBroadcast = false;
@@ -6675,7 +6712,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 				.get()
 				.build();
 		String source = askServer ? "Clan server" : "WOM";
-		okhttp3.Call call = okHttpClient.newCall(request);
+		okhttp3.Call call = clanHttp.newCall(request);
 		call.timeout().timeout(MEMBERSHIP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 		currentWomCall = call;
 		call.enqueue(new okhttp3.Callback()
@@ -6751,7 +6788,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		Request request = requestBuilder(base.newBuilder().addPathSegments(path).build())
 			.post(body)
 			.build();
-		okHttpClient.newCall(request).enqueue(callback);
+		clanHttp.newCall(request).enqueue(callback);
 	}
 
 	private void getJson(String path, okhttp3.Callback callback)
@@ -7115,7 +7152,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			.addPathSegment(Integer.toString(request.id))
 			.addPathSegment("decision")
 			.build();
-		okHttpClient.newCall(requestBuilder(url).post(body).build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(url).post(body).build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -7156,7 +7193,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		}
 		HttpUrl base = serverBaseUrl();
 		if (base == null) return;
-		okHttpClient.newCall(requestBuilder(base.newBuilder().addPathSegments("admin/rank-requests/" + id).build()).delete().build()).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(requestBuilder(base.newBuilder().addPathSegments("admin/rank-requests/" + id).build()).delete().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -7214,7 +7251,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 
 	private void publishPromotion(Request publishRequest, String message)
 	{
-		okHttpClient.newCall(publishRequest).enqueue(new okhttp3.Callback()
+		clanHttp.newCall(publishRequest).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{

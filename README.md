@@ -45,8 +45,12 @@ Veja quais membros vinculados estão ao vivo na Twitch, abra a transmissão pelo
 
 Opcionalmente, o plugin publica drops elegíveis e pets no Discord do clã com captura do jogo e informações do drop. Filtros de valor, item e origem reduzem publicações desnecessárias; drops de PvP e mundos temporários são desconsiderados.
 
+## Vínculo com o Discord
+
+Opcionalmente, clique em **Linkar ao Discord** no rodapé do painel e confirme o código em liveon.gg, com o Discord que é dono do personagem. A partir daí, só os computadores linkados enviam drops e PBs ou usam a área da staff com o seu nome. Em um computador novo, basta linkar de novo; para desfazer, use a mesma página do site.
+
 ## Privacidade
 
-O plugin utiliza serviços externos do Live On e consulta o grupo `1945` do Wise Old Man para verificar o personagem. As integrações são opcionais e ficam desativadas por padrão. Ao ativá-las, o endereço IP e o nome do personagem são enviados aos serviços necessários. A publicação no Discord também envia os dados do drop e uma captura do jogo. O plugin não coleta credenciais da conta.
+O plugin utiliza serviços externos do Live On e consulta o grupo `1945` do Wise Old Man para verificar o personagem. As integrações são opcionais e ficam desativadas por padrão. Ao ativá-las, o endereço IP e o nome do personagem são enviados aos serviços necessários. A publicação no Discord também envia os dados do drop e uma captura do jogo. Ao linkar, o plugin guarda uma chave aleatória nas configurações do RuneLite e a envia somente ao servidor do clã. O plugin não coleta credenciais da conta.
 
 Distribuído sob a licença BSD 2-Clause.
