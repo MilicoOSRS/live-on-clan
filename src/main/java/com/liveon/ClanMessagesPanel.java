@@ -277,7 +277,6 @@ final class ClanMessagesPanel extends PluginPanel
 				? new java.awt.Color(166, 226, 46) : new java.awt.Color(210, 210, 210));
 		graphics.setStroke(new java.awt.BasicStroke(1.4f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
 
-
 		if ("refresh".equals(type))
 		{
 			graphics.drawArc(2, 2, 11, 11, 35, 285);
@@ -1191,7 +1190,6 @@ final class ClanMessagesPanel extends PluginPanel
 	void updatePbRanking(PbRankingResponse response, long generation) { pbTab.updateRanking(response, generation); }
 	void setPbRefreshEnabled(boolean enabled) { pbTab.setRefreshEnabled(enabled); }
 	void setPbParticipationEnabled(boolean enabled) { pbTab.setParticipationEnabled(enabled); }
-	PbCategory selectedPbCategory() { return pbTab.selectedCategory(); }
 	void setMvpEfficiency(java.util.List<MvpEfficiencyEntry> ehb, MvpEfficiencyEntry ownEhb,
 		java.util.List<MvpEfficiencyEntry> ehp, MvpEfficiencyEntry ownEhp)
 	{

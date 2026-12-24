@@ -214,7 +214,5 @@ statusLabel.setText("");
 		String decision;
 		@SerializedName("staff_name")
 		String staffName;
-		@SerializedName("created_at")
-		String createdAt;
 	}
 }

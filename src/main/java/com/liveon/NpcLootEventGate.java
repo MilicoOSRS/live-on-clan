@@ -62,12 +62,6 @@ final class NpcLootEventGate
 		return uncovered;
 	}
 
-	boolean consumePrimary(String account, String source, Collection<ItemStack> items, int tick)
-	{
-		List<ItemStack> uncovered = takePrimary(account, source, items, tick);
-		return uncovered != null && uncovered.isEmpty();
-	}
-
 	/** Remembers loot delivered by the tracker fallback, which can arrive before its primary. */
 	void recordFallback(String account, String source, Collection<ItemStack> items, int tick)
 	{

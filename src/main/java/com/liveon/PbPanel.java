@@ -5,8 +5,6 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
-import java.awt.Font;
-import java.awt.FontMetrics;
 import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.List;
@@ -388,24 +386,6 @@ final class PbPanel extends JPanel
 		for (PbCategory category : availableCategories)
 			if (safe(category.boss).equalsIgnoreCase(boss)) return true;
 		return false;
-	}
-
-	private static void fitButtonText(javax.swing.AbstractButton button, String text)
-	{
-		Font base = javax.swing.UIManager.getFont("Button.font");
-		if (base == null) base = button.getFont();
-		int available = Math.max(0, button.getWidth() - button.getInsets().left
-			- button.getInsets().right - 6);
-		float size = base.getSize2D();
-		Font fitted = base;
-		while (size > 9f)
-		{
-			fitted = base.deriveFont(size);
-			FontMetrics metrics = button.getFontMetrics(fitted);
-			if (metrics.stringWidth(text) <= available) break;
-			size -= 0.5f;
-		}
-		button.setFont(fitted);
 	}
 
 	private void configureTutorial()

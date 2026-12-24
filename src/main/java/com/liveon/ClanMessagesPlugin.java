@@ -85,7 +85,6 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
 import okhttp3.Response;
-import okhttp3.MultipartBody;
 import net.runelite.http.api.loottracker.LootRecordType;
 
 @Slf4j
@@ -234,7 +233,6 @@ public class ClanMessagesPlugin extends Plugin
 	@Inject private ItemManager itemManager;
 	@Inject private DropRarityService dropRarityService;
 	@Inject private DrawManager drawManager;
-	@Inject private ChatMessageBuilder chatMessageBuilder;
 	@Inject private ChatMessageManager chatMessageManager;
 	@Inject private OkHttpClient okHttpClient;
 	@Inject private Gson gson;
@@ -430,7 +428,6 @@ public class ClanMessagesPlugin extends Plugin
 			net.runelite.client.RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan/pending-drops"), gson));
 		dropFrameCapture = new DropFrameCapture(executor,
 			action -> clientThread.invokeLater(action), this::requestScreenshotFrame);
-		RankVisuals.registerChatIcons(chatIconManager);
 		clanLiveBadgeDecorator = new ClanLiveBadgeDecorator(client, this);
 		eventOverlay = new ClanEventOverlay(this);
 		overlayManager.add(eventOverlay);
@@ -1828,11 +1825,6 @@ public class ClanMessagesPlugin extends Plugin
 			dinkItems, dropTotalValue, dropKillCount, dropRarestProbability, screenshot, identity, dropEventId);
 	}
 
-	static boolean shouldNotifyDiscordItem(boolean denied, boolean allowed, long value, long minimumValue)
-	{
-		return shouldNotifyDiscordItem(denied, allowed, value, minimumValue, false);
-	}
-
 	static boolean shouldNotifyDiscordItem(boolean denied, boolean allowed, long value, long minimumValue,
 		boolean clueTotalEligible)
 	{
@@ -2434,7 +2426,7 @@ public class ClanMessagesPlugin extends Plugin
 		return eligibleIndex > notifiedIndex;
 	}
 
-	private Icon clanRankIconFor(String displayRank)
+	private ClanTitle clanTitleFor(String displayRank)
 	{
 		if (displayRank == null || displayRank.trim().isEmpty()) return null;
 		String rankKey = displayRank.trim().toLowerCase(java.util.Locale.ROOT);
@@ -2448,13 +2440,19 @@ public class ClanMessagesPlugin extends Plugin
 		for (int rankValue = -1; rankValue <= 127; rankValue++)
 		{
 			ClanTitle title = settings.titleForRank(new ClanRank(rankValue));
-			if (title == null || title.getName() == null || !title.getName().trim().toLowerCase(java.util.Locale.ROOT).equals(titleKey)) continue;
-			BufferedImage image = chatIconManager.getRankImage(title);
-			if (image == null) return null;
-			java.awt.Image scaled = image.getScaledInstance(20, 20, java.awt.Image.SCALE_SMOOTH);
-			return new ImageIcon(scaled);
+			if (title != null && title.getName() != null
+				&& title.getName().trim().toLowerCase(java.util.Locale.ROOT).equals(titleKey)) return title;
 		}
 		return null;
+	}
+
+	private Icon clanRankIconFor(String displayRank)
+	{
+		ClanTitle title = clanTitleFor(displayRank);
+		BufferedImage image = title == null ? null : chatIconManager.getRankImage(title);
+		if (image == null) return null;
+		java.awt.Image scaled = image.getScaledInstance(20, 20, java.awt.Image.SCALE_SMOOTH);
+		return new ImageIcon(scaled);
 	}
 
 	private void appendClanRankWithIcon(ChatMessageBuilder builder, Color color, String rankName)
@@ -2473,22 +2471,9 @@ public class ClanMessagesPlugin extends Plugin
 
 	private Integer clanRankChatIconIndex(String displayRank)
 	{
-		if (displayRank == null || displayRank.trim().isEmpty()) return null;
-		String rankKey = displayRank.trim().toLowerCase(java.util.Locale.ROOT);
-		String titleKey = rankKey.startsWith("general")
-			? "brigadier"
-			: RANK_TITLE_ALIASES.getOrDefault(rankKey, displayRank).trim().toLowerCase(java.util.Locale.ROOT);
-		net.runelite.api.clan.ClanSettings settings = client.getClanSettings();
-		if (settings == null) return null;
-		for (int rankValue = -1; rankValue <= 127; rankValue++)
-		{
-			ClanTitle title = settings.titleForRank(new ClanRank(rankValue));
-			if (title == null || title.getName() == null
-				|| !title.getName().trim().toLowerCase(java.util.Locale.ROOT).equals(titleKey)) continue;
-			int iconIndex = chatIconManager.getIconNumber(title);
-			return iconIndex >= 0 ? iconIndex : null;
-		}
-		return null;
+		ClanTitle title = clanTitleFor(displayRank);
+		int iconIndex = title == null ? -1 : chatIconManager.getIconNumber(title);
+		return iconIndex >= 0 ? iconIndex : null;
 	}
 
 	private Icon currentClanRankIcon(String playerName)
@@ -3380,11 +3365,6 @@ public class ClanMessagesPlugin extends Plugin
 		return "```\n" + safe + "\n```";
 	}
 
-	static String discordAttachmentUrl(String fileName)
-	{
-		return "attachment://" + fileName;
-	}
-
 	static String limitDiscordDescription(String description)
 	{
 		if (description == null || description.length() <= DISCORD_EMBED_DESCRIPTION_LIMIT)
@@ -3724,12 +3704,6 @@ public class ClanMessagesPlugin extends Plugin
 		}
 	}
 
-	private static final class SilentCallback implements okhttp3.Callback
-	{
-		@Override public void onFailure(okhttp3.Call call, IOException e) { log.debug("Unable to submit statistics", e); }
-		@Override public void onResponse(okhttp3.Call call, Response response) throws IOException { response.close(); }
-	}
-
 	@Subscribe
 	public void onGameTick(GameTick tick)
 	{
@@ -3861,12 +3835,6 @@ public class ClanMessagesPlugin extends Plugin
 		Object timeType = parsed.get("timeType");
 		payload.put("timeType", timeType instanceof String ? timeType : "");
 		return payload;
-	}
-
-	static Map<String, Object> parseBossStatisticsBoardPb(List<String> widgetTexts)
-	{
-		List<Map<String, Object>> records = parseBossStatisticsBoardPbs(widgetTexts);
-		return records.isEmpty() ? null : records.get(0);
 	}
 
 	static List<Map<String, Object>> parseBossStatisticsBoardPbs(List<String> widgetTexts)
@@ -4573,11 +4541,6 @@ public class ClanMessagesPlugin extends Plugin
 		submitCategorizedPb(eventSource, teamSize, seconds, mode);
 	}
 
-	private void submitCategorizedPb(String recordedBoss, int teamSize, double seconds)
-	{
-		submitCategorizedPb(recordedBoss, teamSize, seconds, null);
-	}
-
 	private void submitCategorizedPb(String recordedBoss, int teamSize, double seconds, String mode)
 	{
 		submitCategorizedPb(recordedBoss, teamSize, seconds, mode, roomTimeType(recordedBoss));
@@ -4866,14 +4829,7 @@ public class ClanMessagesPlugin extends Plugin
 						if (!latestMessageId.isEmpty())
 						{
 							lastMessageId = maxMessageId(lastMessageId, latestMessageId);
-							if (!messageCursorAccount.isEmpty())
-							{
-								messageCursorByAccount.put(messageCursorAccount, lastMessageId);
-								configManager.setConfiguration(
-									"live-on-clan-messages",
-									messageCursorConfigKey(messageCursorAccount),
-									lastMessageId);
-							}
+							saveMessageCursor();
 						}
 						messageSessionInitialized = true;
 					}
@@ -4889,14 +4845,7 @@ public class ClanMessagesPlugin extends Plugin
 							if (message.getId() != null)
 							{
 								lastMessageId = maxMessageId(lastMessageId, message.getId());
-								if (!messageCursorAccount.isEmpty())
-								{
-									messageCursorByAccount.put(messageCursorAccount, lastMessageId);
-									configManager.setConfiguration(
-										"live-on-clan-messages",
-										messageCursorConfigKey(messageCursorAccount),
-										lastMessageId);
-								}
+								saveMessageCursor();
 							}
 							if (message.getId() != null && isPinnedValue(message.getPinned()))
 							{
@@ -6806,6 +6755,13 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		}
 	}
 
+	private void saveMessageCursor()
+	{
+		if (messageCursorAccount.isEmpty()) return;
+		messageCursorByAccount.put(messageCursorAccount, lastMessageId);
+		configManager.setConfiguration("live-on-clan-messages", messageCursorConfigKey(messageCursorAccount), lastMessageId);
+	}
+
 	private synchronized void switchMessageCursorAccount(String playerName)
 	{
 		String accountKey = WomMembership.normalizePlayerName(playerName)
@@ -6817,14 +6773,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		submittedPbSignatures.clear();
 		visibleCombatAchievementPage = "";
 		combatAchievementPbScanTicks = 0;
-		if (!messageCursorAccount.isEmpty())
-		{
-			messageCursorByAccount.put(messageCursorAccount, lastMessageId);
-			configManager.setConfiguration(
-				"live-on-clan-messages",
-				messageCursorConfigKey(messageCursorAccount),
-				lastMessageId);
-		}
+		saveMessageCursor();
 		messageCursorAccount = accountKey;
 		pbRankingRequestGeneration.incrementAndGet();
 		messageSessionInitialized = false;
@@ -7208,11 +7157,6 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 				}
 			}
 		});
-	}
-
-	private static final class RoleResponse
-	{
-		private String role;
 	}
 
 	private static final class PublishResponse

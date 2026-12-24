@@ -13,15 +13,6 @@ import static org.junit.Assert.assertTrue;
 public class DiscordLootFilterTest
 {
 	@Test
-	public void usesMatchingDiscordAttachmentReferences()
-	{
-		assertEquals("attachment://loot.png", ClanMessagesPlugin.discordAttachmentUrl(
-			ClanMessagesPlugin.DISCORD_LOOT_ATTACHMENT));
-		assertEquals("attachment://pet.png", ClanMessagesPlugin.discordAttachmentUrl(
-			ClanMessagesPlugin.DISCORD_PET_ATTACHMENT));
-	}
-
-	@Test
 	public void limitsDiscordDescriptionsWithoutChangingNormalDrops()
 	{
 		String normal = "1x Oathplate legs (89.0M)\nYama";
@@ -63,11 +54,11 @@ public class DiscordLootFilterTest
 	@Test
 	public void letsExplicitAllowlistBypassMissingPriceButNeverDenylist()
 	{
-		assertTrue(ClanMessagesPlugin.shouldNotifyDiscordItem(false, true, 0, 1_000_000));
-		assertFalse(ClanMessagesPlugin.shouldNotifyDiscordItem(true, true, 0, 1_000_000));
-		assertFalse(ClanMessagesPlugin.shouldNotifyDiscordItem(false, false, 0, 0));
-		assertFalse(ClanMessagesPlugin.shouldNotifyDiscordItem(false, false, 999_999, 1_000_000));
-		assertTrue(ClanMessagesPlugin.shouldNotifyDiscordItem(false, false, 1_000_000, 1_000_000));
+		assertTrue(ClanMessagesPlugin.shouldNotifyDiscordItem(false, true, 0, 1_000_000, false));
+		assertFalse(ClanMessagesPlugin.shouldNotifyDiscordItem(true, true, 0, 1_000_000, false));
+		assertFalse(ClanMessagesPlugin.shouldNotifyDiscordItem(false, false, 0, 0, false));
+		assertFalse(ClanMessagesPlugin.shouldNotifyDiscordItem(false, false, 999_999, 1_000_000, false));
+		assertTrue(ClanMessagesPlugin.shouldNotifyDiscordItem(false, false, 1_000_000, 1_000_000, false));
 	}
 
 	@Test
@@ -131,5 +122,4 @@ public class DiscordLootFilterTest
 		assertNull(ClanMessagesPlugin.parseClueCompletion(
 			"Well done, you've completed the Treasure Trail!"));
 	}
-
 }

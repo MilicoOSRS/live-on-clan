@@ -113,24 +113,6 @@ final class BingoPanel extends JPanel
 		return section;
 	}
 
-	private static JTextArea text(String value)
-	{
-		JTextArea text = new JTextArea(value) {
-			@Override public Dimension getPreferredSize() {
-				int width = getParent() != null && getParent().getWidth() > 0 ? Math.max(40, getParent().getWidth() - 12) : 180;
-				java.awt.Insets insets = getInsets();
-				javax.swing.text.View view = getUI().getRootView(this);
-				view.setSize(Math.max(1, width - insets.left - insets.right), Float.MAX_VALUE);
-				int height = (int) Math.ceil(view.getPreferredSpan(javax.swing.text.View.Y_AXIS));
-				return new Dimension(width, height + insets.top + insets.bottom);
-			}
-		};
-		text.setMinimumSize(new Dimension(0, 0));
-		text.setFont(UIManager.getFont("Label.font"));
-		text.setEditable(false); text.setOpaque(false); text.setLineWrap(true); text.setWrapStyleWord(true);
-		return text;
-	}
-
 	private JPanel section(JLabel heading, DefaultListModel<JsonObject> model)
 	{
 		JPanel section = new JPanel(new BorderLayout(0, 4));

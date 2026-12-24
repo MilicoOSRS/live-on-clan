@@ -1,6 +1,7 @@
 package com.liveon;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -21,8 +22,8 @@ public class NpcLootEventGateTest
 	{
 		NpcLootEventGate gate = new NpcLootEventGate();
 		gate.recordPrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(526, 2)), 100);
-		assertTrue(gate.consumePrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 3)), 100));
-		assertFalse(gate.consumePrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 3)), 100));
+		assertTrue(consumePrimary(gate, "Milico", "Cow", Arrays.asList(new ItemStack(526, 3)), 100));
+		assertFalse(consumePrimary(gate, "Milico", "Cow", Arrays.asList(new ItemStack(526, 3)), 100));
 	}
 
 	@Test
@@ -118,9 +119,9 @@ public class NpcLootEventGateTest
 		NpcLootEventGate gate = new NpcLootEventGate();
 		gate.recordPrimary("Milico", "Cow", COW_LOOT, 100);
 		gate.recordPrimary("Milico", "Cow", COW_LOOT, 100);
-		assertTrue(gate.consumePrimary("Milico", "Cow", COW_LOOT, 100));
-		assertTrue(gate.consumePrimary("Milico", "Cow", COW_LOOT, 100));
-		assertFalse(gate.consumePrimary("Milico", "Cow", COW_LOOT, 100));
+		assertTrue(consumePrimary(gate, "Milico", "Cow", COW_LOOT, 100));
+		assertTrue(consumePrimary(gate, "Milico", "Cow", COW_LOOT, 100));
+		assertFalse(consumePrimary(gate, "Milico", "Cow", COW_LOOT, 100));
 	}
 
 	@Test
@@ -128,11 +129,11 @@ public class NpcLootEventGateTest
 	{
 		NpcLootEventGate gate = new NpcLootEventGate();
 		gate.recordPrimary("Milico", "Cow", COW_LOOT, 100);
-		assertFalse(gate.consumePrimary("Other", "Cow", COW_LOOT, 100));
-		assertFalse(gate.consumePrimary("Milico", "Cow", COW_LOOT, 102));
+		assertFalse(consumePrimary(gate, "Other", "Cow", COW_LOOT, 100));
+		assertFalse(consumePrimary(gate, "Milico", "Cow", COW_LOOT, 102));
 		// Loot that shares no item with the primary belongs to another kill.
-		assertFalse(gate.consumePrimary("Milico", "Cow", Arrays.asList(new ItemStack(995, 2)), 100));
-		assertTrue(gate.consumePrimary("Milico", "Cow", COW_LOOT, 100));
+		assertFalse(consumePrimary(gate, "Milico", "Cow", Arrays.asList(new ItemStack(995, 2)), 100));
+		assertTrue(consumePrimary(gate, "Milico", "Cow", COW_LOOT, 100));
 	}
 
 	@Test
@@ -156,8 +157,8 @@ public class NpcLootEventGateTest
 		NpcLootEventGate gate = new NpcLootEventGate();
 		gate.recordPrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(2132, 1)), 100);
 		gate.recordPrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(1739, 1)), 100);
-		assertTrue(gate.consumePrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(1739, 1)), 100));
-		assertTrue(gate.consumePrimary("Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(2132, 1)), 100));
+		assertTrue(consumePrimary(gate, "Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(1739, 1)), 100));
+		assertTrue(consumePrimary(gate, "Milico", "Cow", Arrays.asList(new ItemStack(526, 1), new ItemStack(2132, 1)), 100));
 	}
 
 	@Test
@@ -189,10 +190,17 @@ public class NpcLootEventGateTest
 	{
 		return DropSessionGate.task(() -> DropSessionGate.evaluate(1, 1, account, account, true, game.get()),
 			() -> {
-				if (gate.consumePrimary(account, source, items, tick)
+				if (consumePrimary(gate, account, source, items, tick)
 					|| gate.isRepeatOfConsumed(account, source, items, tick)) return;
 				gate.recordFallback(account, source, items, tick);
 				deliveries.incrementAndGet();
 			});
+	}
+
+	private static boolean consumePrimary(NpcLootEventGate gate, String account, String source,
+		Collection<ItemStack> items, int tick)
+	{
+		List<ItemStack> uncovered = gate.takePrimary(account, source, items, tick);
+		return uncovered != null && uncovered.isEmpty();
 	}
 }

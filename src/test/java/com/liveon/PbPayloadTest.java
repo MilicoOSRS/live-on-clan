@@ -487,7 +487,7 @@ public class PbPayloadTest
 	@Test
 	public void readsPhysicalBossStatisticsBoard()
 	{
-		Map<String, Object> parsed = ClanMessagesPlugin.parseBossStatisticsBoardPb(Arrays.asList(
+		Map<String, Object> parsed = parseBossStatisticsBoardPb(Arrays.asList(
 			"Maggot King Statistics",
 			"Personal Killcount<br>313",
 			"Global Killcount<br>17,149,976",
@@ -500,7 +500,7 @@ public class PbPayloadTest
 	@Test
 	public void rejectsGlobalOnlyBossStatisticsBoard()
 	{
-		assertEquals(null, ClanMessagesPlugin.parseBossStatisticsBoardPb(Arrays.asList(
+		assertEquals(null, parseBossStatisticsBoardPb(Arrays.asList(
 			"Maggot King Statistics", "Global Best Time<br>0:44.80")));
 	}
 
@@ -521,7 +521,7 @@ public class PbPayloadTest
 	@Test
 	public void readsExactAwakenedLeviathanBoardFormat()
 	{
-		Map<String, Object> parsed = ClanMessagesPlugin.parseBossStatisticsBoardPb(Arrays.asList(
+		Map<String, Object> parsed = parseBossStatisticsBoardPb(Arrays.asList(
 			"Leviathan (Awakened) Statistics",
 			"Personal Killcount<br>2",
 			"Personal Best Time<br>5:37.20"));
@@ -598,5 +598,11 @@ public class PbPayloadTest
 		assertEquals(teamSize, record.get("teamSize"));
 		assertEquals(timeType, record.get("timeType"));
 		assertEquals(seconds, (Double) record.get("seconds"), 0.001);
+	}
+
+	private static Map<String, Object> parseBossStatisticsBoardPb(java.util.List<String> texts)
+	{
+		java.util.List<Map<String, Object>> records = ClanMessagesPlugin.parseBossStatisticsBoardPbs(texts);
+		return records.isEmpty() ? null : records.get(0);
 	}
 }

@@ -6,7 +6,6 @@ final class PbCategory
 	String mode;
 	int team_size;
 	String time_type;
-	int entries;
 
 	static boolean isAllowed(String boss)
 	{
