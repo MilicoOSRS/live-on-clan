@@ -22,6 +22,10 @@ final class ClanEventOverlay extends Overlay
 		.ofPattern("dd/MM HH:mm 'BRT'").withZone(java.time.ZoneId.of("America/Sao_Paulo"));
 	private long cachedSecond = Long.MIN_VALUE;
 	private String clock = "Hora indisponível";
+	private ClanMessagesPlugin.EventOverlayState shownState;
+	private String shownClock;
+	private String firstLine = "";
+	private String secondLine = "";
 
 	ClanEventOverlay(ClanMessagesPlugin plugin)
 	{
@@ -47,8 +51,14 @@ final class ClanEventOverlay extends Overlay
 			long second = (long) (state.serverTime + elapsed / 1_000_000_000.0);
 			if (second != cachedSecond) { cachedSecond = second; clock = CLOCK.format(java.time.Instant.ofEpochSecond(second)); }
 		} else { clock = "Hora não sincronizada"; cachedSecond = Long.MIN_VALUE; }
-		String firstLine = fit(state.header(), metrics, MAX_WIDTH - PADDING_X * 2 - metrics.stringWidth("  " + clock)) + "  " + clock;
-		String secondLine = fit(state.staffMessage, metrics, MAX_WIDTH - PADDING_X * 2);
+		// This runs on every frame; the text only changes with the minute or a new answer of the server.
+		if (state != shownState || !clock.equals(shownClock))
+		{
+			firstLine = fit(state.header(), metrics, MAX_WIDTH - PADDING_X * 2 - metrics.stringWidth("  " + clock)) + "  " + clock;
+			secondLine = fit(state.staffMessage, metrics, MAX_WIDTH - PADDING_X * 2);
+			shownState = state;
+			shownClock = clock;
+		}
 		boolean hasSecondLine = !secondLine.isEmpty();
 		int textWidth = Math.max(metrics.stringWidth(firstLine), metrics.stringWidth(secondLine));
 		int width = Math.min(MAX_WIDTH, Math.max(70, textWidth + PADDING_X * 2));

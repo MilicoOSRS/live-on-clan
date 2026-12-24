@@ -255,6 +255,8 @@ public class ClanMessagesPlugin extends Plugin
 	private volatile okhttp3.Call currentWomCall = null;
 	private static final int VERIFY_COOLDOWN_SECONDS = 30;
 	private static final long RANK_BANK_SETTLE_MILLIS = 1000L;
+	private static final long RANKINGS_POLL_SECONDS = 60;
+	private static final long RANK_FULL_REFRESH_NANOS = TimeUnit.MINUTES.toNanos(5);
 
 	private static final class CacheEntry { final boolean member; final String role; final long expiresAtMillis; CacheEntry(boolean m, String r, long e) { member=m; role=r; expiresAtMillis=e; } }
 	private ScheduledFuture<?> pollingTask;
@@ -271,6 +273,7 @@ public class ClanMessagesPlugin extends Plugin
 	private ClanEventOverlay eventOverlay;
 	private ClanBadgeOverlay clanBadgeOverlay;
 	private ManualBingoClient manualBingo;
+	private SyncClient syncClient;
 	private final AtomicBoolean pbCategoriesFetchInFlight = new AtomicBoolean(false);
 	private final AtomicLong pbRankingRequestGeneration = new AtomicLong();
 	private final AtomicBoolean rankRequestsFetchInFlight = new AtomicBoolean(false);
@@ -296,6 +299,8 @@ public class ClanMessagesPlugin extends Plugin
 	private int lastCombatAchievementPoints = -1;
 	private String combatAchievementAccount = "";
 	private int lastQuestPoints = -1;
+	/** Client thread only; zero asks for a full refresh the next time the bank changes. */
+	private long lastRankFullRefreshNanos;
 	private int lastMaximumQuestPoints = -1;
 	private boolean pendingPet;
 	private String pendingPetName;
@@ -396,8 +401,6 @@ public class ClanMessagesPlugin extends Plugin
 			this.category = category;
 		}
 	}
-	private ScheduledFuture<?> rankRequestsPollingTask;
-	private ScheduledFuture<?> mvpDropsPollingTask;
 	// If true, the user manually disconnected and auto-verification should be paused until they click Verify
 	private final java.util.Map<String, LiveChannel> onlineLiveChannels = new java.util.concurrent.ConcurrentHashMap<>();
 	private final java.util.Set<String> mvpMembers = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -415,6 +418,7 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		// Log only: journaling here could loop if the failing task was the journal writer itself.
 		executor = new LoggingScheduledExecutor(failure -> log.warn("Live On background task failed", failure));
+		syncClient = new SyncClient(okHttpClient, gson);
 		dropDeliveryClient = new DropDeliveryClient(okHttpClient, clientThread, executor);
 		dropDiagnosticJournal = new DropDiagnosticJournal(
 			net.runelite.client.RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan/drop-diagnostics.log"), executor);
@@ -442,7 +446,7 @@ public class ClanMessagesPlugin extends Plugin
 				if (base == null) return null;
 				Request.Builder request = requestBuilder(base.newBuilder().addPathSegments(path).build());
 				if (body == null) request.get(); else request.post(RequestBody.create(JSON, body));
-				return okHttpClient.newCall(request.build());
+				return syncClient.newCall(request.build());
 			});
 		panel.setPbParticipationEnabled(config.pbRankingEnabled());
 
@@ -488,14 +492,6 @@ public class ClanMessagesPlugin extends Plugin
 		if (pollingTask != null)
 		{
 			pollingTask.cancel(false);
-		}
-		if (rankRequestsPollingTask != null)
-		{
-			rankRequestsPollingTask.cancel(false);
-		}
-		if (mvpDropsPollingTask != null)
-		{
-			mvpDropsPollingTask.cancel(false);
 		}
 		if (executor != null)
 		{
@@ -2029,10 +2025,14 @@ public class ClanMessagesPlugin extends Plugin
 		{
 			if (client.getLocalPlayer() == null) return;
 			ensureRankBankAccount(client.getLocalPlayer().getName());
+			java.util.Set<Integer> bankIds = new java.util.HashSet<>();
+			collectItemIds(event.getItemContainer(), bankIds);
+			// Moving items or changing stack sizes cannot change the rank.
+			if (rankBankLoaded && bankIds.equals(rankBankItemIds) && !rankFullRefreshDue()) return;
 			rankBankItems.clear();
 			rankBankItemIds.clear();
 			collectItemNames(event.getItemContainer(), rankBankItems);
-			collectItemIds(event.getItemContainer(), rankBankItemIds);
+			rankBankItemIds.addAll(bankIds);
 			rankBankLoaded = true;
 			rankSyncCompleted = true;
 			scheduleRankBankRefresh();
@@ -2082,10 +2082,17 @@ public class ClanMessagesPlugin extends Plugin
 				if (refreshGeneration == rankBankRefreshGeneration.get()
 					&& isCurrentConnectionSession(generation, account))
 				{
-					refreshRanksOnClientThread(true);
+					refreshRanksOnClientThread(rankFullRefreshDue());
 				}
 			});
 		}, RANK_BANK_SETTLE_MILLIS, TimeUnit.MILLISECONDS);
+	}
+
+	/** Reading every quest and asking the server about the request is only worth it now and then at the bank. */
+	private boolean rankFullRefreshDue()
+	{
+		return lastRankFullRefreshNanos == 0
+			|| System.nanoTime() - lastRankFullRefreshNanos >= RANK_FULL_REFRESH_NANOS;
 	}
 
 	private synchronized void cancelRankBankRefresh()
@@ -2359,7 +2366,11 @@ public class ClanMessagesPlugin extends Plugin
 			nextChecks, overviewChecks, advice);
 		maybeNotifyAvailableRank(accountName, clanRank, rank,
 			rankBankLoaded && questPoints >= 0 && combatAchievementPoints >= 0);
-		if (explicitSync) fetchRankRequestStatus();
+		if (explicitSync)
+		{
+			lastRankFullRefreshNanos = System.nanoTime();
+			fetchRankRequestStatus();
+		}
 	}
 
 	private void maybeNotifyAvailableRank(String accountName, String clanRank,
@@ -2920,6 +2931,7 @@ public class ClanMessagesPlugin extends Plugin
 		rankBankItems.clear();
 		rankBankItemIds.clear();
 		rankBankLoaded = false;
+		lastRankFullRefreshNanos = 0;
 	}
 
 	private void collectItemNames(ItemContainer container, java.util.Set<String> names)
@@ -4731,22 +4743,17 @@ public class ClanMessagesPlugin extends Plugin
 		return seconds;
 	}
 
+	private synchronized boolean isPolling()
+	{
+		return pollingTask != null && !pollingTask.isDone();
+	}
+
 	private synchronized void configurePolling()
 	{
 		if (pollingTask != null)
 		{
 			pollingTask.cancel(false);
 			pollingTask = null;
-		}
-		if (rankRequestsPollingTask != null)
-		{
-			rankRequestsPollingTask.cancel(false);
-			rankRequestsPollingTask = null;
-		}
-		if (mvpDropsPollingTask != null)
-		{
-			mvpDropsPollingTask.cancel(false);
-			mvpDropsPollingTask = null;
 		}
 		if (panel == null || !config.enabled() || serverBaseUrl() == null
 			|| client.getGameState() != GameState.LOGGED_IN
@@ -4755,12 +4762,23 @@ public class ClanMessagesPlugin extends Plugin
 			return;
 		}
 		long interval = Math.max(5, config.messagePollSeconds());
-		pollingTask = executor.scheduleAtFixedRate(this::fetchMessages, 0, interval, TimeUnit.SECONDS);
-		mvpDropsPollingTask = executor.scheduleAtFixedRate(this::fetchMvpRankings, 2, 60, TimeUnit.SECONDS);
-		if (isStaff && hasStaffAccessKey())
+		long rankingsEvery = Math.max(1, RANKINGS_POLL_SECONDS / interval);
+		java.util.concurrent.atomic.AtomicLong polls = new java.util.concurrent.atomic.AtomicLong();
+		pollingTask = executor.scheduleAtFixedRate(
+			() -> pollServer(polls.getAndIncrement() % rankingsEvery == 0), 0, interval, TimeUnit.SECONDS);
+	}
+
+	/** Everything the plugin reads periodically, in one request. The rankings change less and join once a minute. */
+	private void pollServer(boolean withRankings)
+	{
+		HttpUrl base = serverBaseUrl();
+		if (base == null) return;
+		syncClient.batch(base, () ->
 		{
-			rankRequestsPollingTask = executor.scheduleAtFixedRate(this::fetchRankRequests, 10, interval, TimeUnit.SECONDS);
-		}
+			fetchMessages();
+			if (isStaff && hasStaffAccessKey()) fetchRankRequests();
+			if (withRankings) fetchMvpRankings();
+		});
 	}
 
 	private void fetchMessages()
@@ -4790,7 +4808,7 @@ public class ClanMessagesPlugin extends Plugin
 			urlBuilder.addQueryParameter("sessionStart", "1");
 		}
 		HttpUrl url = urlBuilder.build();
-		okHttpClient.newCall(requestBuilder(url).get().build()).enqueue(new okhttp3.Callback()
+		syncClient.newCall(requestBuilder(url).get().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5169,7 +5187,7 @@ public class ClanMessagesPlugin extends Plugin
 		String since = java.time.LocalDate.now(java.time.ZoneId.of("America/Sao_Paulo"))
 			.atStartOfDay(java.time.ZoneId.of("America/Sao_Paulo")).toInstant().toString();
 		HttpUrl url = base.newBuilder().addPathSegments("stats/mvp-drops").addQueryParameter("since", since).build();
-		okHttpClient.newCall(requestBuilder(url).get().build()).enqueue(new okhttp3.Callback()
+		syncClient.newCall(requestBuilder(url).get().build()).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5602,9 +5620,12 @@ public class ClanMessagesPlugin extends Plugin
 	private void fetchPbCategories()
 	{
 		if (authenticatedPlayerName == null || authenticatedPlayerName.isEmpty()) return;
+		HttpUrl base = serverBaseUrl();
+		if (base == null) return;
 		if (!pbCategoriesFetchInFlight.compareAndSet(false, true)) return;
 		if (panel != null) panel.setPbRefreshEnabled(false);
-		getJson("stats/pb-categories", new okhttp3.Callback()
+		HttpUrl url = base.newBuilder().addPathSegments("stats/pb-categories").build();
+		okHttpClient.newCall(freshRequest(url)).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -5629,8 +5650,12 @@ public class ClanMessagesPlugin extends Plugin
 		});
 	}
 
-	/** The server caches the category list for 15 seconds; wait a little longer than that before asking again. */
-	private static final int PB_CATEGORIES_FOLLOW_UP_SECONDS = 17;
+	/**
+	 * The server keeps the category list for 30 seconds. The first request after that still gets the old list
+	 * while a new one is built, so a second request a few seconds later picks it up.
+	 */
+	private static final int PB_CATEGORIES_FOLLOW_UP_SECONDS = 32;
+	private static final int PB_CATEGORIES_REBUILD_SECONDS = 5;
 	private ScheduledFuture<?> pbCategoriesFollowUp;
 
 	/**
@@ -5644,8 +5669,17 @@ public class ClanMessagesPlugin extends Plugin
 		ScheduledExecutorService currentExecutor = executor;
 		if (currentExecutor == null || currentExecutor.isShutdown()) return;
 		if (pbCategoriesFollowUp != null) pbCategoriesFollowUp.cancel(false);
-		pbCategoriesFollowUp = currentExecutor.schedule(this::fetchPbCategories,
+		pbCategoriesFollowUp = currentExecutor.schedule(this::followUpPbCategories,
 			PB_CATEGORIES_FOLLOW_UP_SECONDS, TimeUnit.SECONDS);
+	}
+
+	private synchronized void followUpPbCategories()
+	{
+		fetchPbCategories();
+		ScheduledExecutorService currentExecutor = executor;
+		if (currentExecutor == null || currentExecutor.isShutdown()) return;
+		pbCategoriesFollowUp = currentExecutor.schedule(this::fetchPbCategories,
+			PB_CATEGORIES_REBUILD_SECONDS, TimeUnit.SECONDS);
 	}
 
 	private void finishPbCategoriesFetch()
@@ -5666,7 +5700,7 @@ public class ClanMessagesPlugin extends Plugin
 			.addQueryParameter("mode", category.mode == null ? "" : category.mode)
 			.addQueryParameter("teamSize", Integer.toString(category.team_size))
 			.addQueryParameter("timeType", category.time_type == null ? "" : category.time_type).build();
-		okHttpClient.newCall(requestBuilder(url).get().build()).enqueue(new okhttp3.Callback()
+		okHttpClient.newCall(freshRequest(url)).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
@@ -6026,7 +6060,8 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		else if (event.getGameState() == GameState.LOGGED_IN && config.enabled())
 		{
-			configurePolling();
+			// Every loading screen comes back here too: only a real login starts it again.
+			if (!isPolling()) configurePolling();
 			if (Boolean.getBoolean(LOW_VALUE_DROP_TEST_PROPERTY) && !lowValueTestNoticeShown)
 			{
 				lowValueTestNoticeShown = true;
@@ -6696,7 +6731,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			panel.setStatus("URL inválida");
 			return;
 		}
-		okHttpClient.newCall(requestBuilder(base.newBuilder().addPathSegments(path).build()).get().build()).enqueue(callback);
+		syncClient.newCall(requestBuilder(base.newBuilder().addPathSegments(path).build()).get().build()).enqueue(callback);
 	}
 
 	private void getMvpJson(String path, okhttp3.Callback callback)
@@ -6708,7 +6743,17 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			return;
 		}
 		HttpUrl url = base.newBuilder().addPathSegments(path).addQueryParameter("includeOwn", "1").build();
-		okHttpClient.newCall(requestBuilder(url).get().build()).enqueue(callback);
+		// The answer includes this account's own position, which RuneLite's shared cache would reuse for 30 seconds.
+		syncClient.newCall(freshRequest(url)).enqueue(callback);
+	}
+
+	/** Asks the server even within the cache lifetime, still sending the ETag so an unchanged answer is an empty 304. */
+	static final okhttp3.CacheControl REVALIDATE =
+		new okhttp3.CacheControl.Builder().maxAge(0, TimeUnit.SECONDS).build();
+
+	private Request freshRequest(HttpUrl url)
+	{
+		return requestBuilder(url).cacheControl(REVALIDATE).get().build();
 	}
 
 	private Request.Builder requestBuilder(HttpUrl url)

@@ -27,8 +27,8 @@ import net.runelite.client.util.Text;
  * as an overlay on purpose: rewriting the name widget's text made the game lose the member's
  * right-click menu.
  *
- * <p>Finding which rows get a badge means walking the whole clan list, so that is done once per game
- * tick (and after a redraw). Between ticks only the text widgets found by that walk are looked at again,
+ * <p>Finding which rows get a badge means walking the whole clan list, so that is done every few game
+ * ticks (and after a redraw). In between only the text widgets found by that walk are looked at again,
  * and only the ones whose text changed are re-evaluated; every frame draws the few cached badges at the
  * widgets' live positions.
  */
@@ -83,7 +83,10 @@ final class ClanBadgeOverlay extends Overlay
 	private final ClanMessagesPlugin plugin;
 	private List<Candidate> candidates = Collections.emptyList();
 	private List<Row> rows = Collections.emptyList();
+	/** Walking the whole list is the expensive part, and the game says when it redraws it. */
+	private static final int FULL_SCAN_TICKS = 5;
 	private int scannedTick = Integer.MIN_VALUE;
+	private int checkedTick = Integer.MIN_VALUE;
 	private int scannedScroll = Integer.MIN_VALUE;
 
 	ClanBadgeOverlay(Client client, ClanMessagesPlugin plugin)
@@ -117,21 +120,23 @@ final class ClanBadgeOverlay extends Overlay
 		}
 		int tick = client.getTickCount();
 		int scroll = playerList.getScrollY();
-		if (tick != scannedTick)
+		if (scannedTick == Integer.MIN_VALUE || tick < scannedTick || tick - scannedTick >= FULL_SCAN_TICKS)
 		{
-			// Once per tick: walk the whole list and work every text widget out again, so changes in who is
-			// MVP / live / tagged show up too.
+			// Walk the whole list and work every text widget out again, so changes in who is MVP / live /
+			// tagged show up too.
 			scannedTick = tick;
+			checkedTick = tick;
 			scannedScroll = scroll;
 			List<Candidate> found = new ArrayList<>();
 			scan(playerList, Collections.newSetFromMap(new IdentityHashMap<>()), found);
 			candidates = found;
 			collectRows(true);
 		}
-		else if (scroll != scannedScroll || rowsOutdated())
+		else if (tick != checkedTick || scroll != scannedScroll || rowsOutdated())
 		{
 			// While scrolling the list reuses its row widgets for other members. Walking the tree again on
 			// every frame is expensive, so only the known text widgets whose text changed are re-evaluated.
+			checkedTick = tick;
 			scannedScroll = scroll;
 			collectRows(false);
 		}
