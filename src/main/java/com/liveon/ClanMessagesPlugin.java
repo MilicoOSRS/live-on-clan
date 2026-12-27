@@ -328,6 +328,11 @@ public class ClanMessagesPlugin extends Plugin
 	private java.util.Set<Integer> lastCarriedRankItemIds;
 	private volatile boolean rankRequestStatusKnown;
 	private volatile boolean rankRequestPending;
+	private volatile RankEhb accountEhb;
+	private final EhbLookup ehbLookup = new EhbLookup();
+	/** The verified data of the last calculation, sent with the request so the staff can check it. */
+	private volatile java.util.List<String> rankDetails = java.util.Collections.emptyList();
+	private volatile String rankDetailsAccount = "";
 	private boolean adventureLogMenuLoaded;
 	private boolean adventureLogCountersLoaded;
 	private String adventureLogOwner;
@@ -2266,7 +2271,6 @@ public class ClanMessagesPlugin extends Plugin
 		log.debug("Ranks sync inventory/equipment item ids: {}", itemIds);
 		int totalLevel = currentTotalLevel();
 		lastObservedRankTotalLevel = totalLevel;
-		java.util.List<String> checks = new ArrayList<>();
 		boolean zukHelm = containsAnyItemId(itemIds, ItemID.SLAYER_HELM_ZUK, ItemID.SLAYER_HELM_I_ZUK,
 			ItemID.SW_SLAYER_HELM_I_ZUK, ItemID.PVPA_SLAYER_HELM_I_ZUK);
 		boolean tzTokHelm = containsAnyItemId(itemIds, ItemID.SLAYER_HELM_JAD, ItemID.SLAYER_HELM_I_JAD,
@@ -2316,16 +2320,13 @@ public class ClanMessagesPlugin extends Plugin
 			configManager.setConfiguration("live-on-clan-messages", accountKey, combatAchievementPoints);
 		}
 		else combatAchievementPoints = lastCombatAchievementPoints;
-		log.debug("CA threshold varbits: easy={}, medium={}, hard={}, parsedPoints={}",
-			client.getVarbitValue(VarbitID.CA_THRESHOLD_EASY),
-			client.getVarbitValue(VarbitID.CA_THRESHOLD_MEDIUM),
-			client.getVarbitValue(VarbitID.CA_THRESHOLD_HARD), combatAchievementPoints);
-		boolean easyCombatAchievements = combatAchievementPoints >= 41;
-		boolean mediumCombatAchievements = combatAchievementPoints >= 161;
-		boolean hardCombatAchievements = combatAchievementPoints >= 419;
-		boolean eliteCombatAchievements = combatAchievementPoints >= 1075 || tzTokHelm;
-		boolean masterCombatAchievements = combatAchievementPoints >= 1945 || vampyricHelm || zukHelm;
-		boolean grandmasterCombatAchievements = combatAchievementPoints >= 2671 || zukHelm;
+		CombatAchievementTiers tiers = CombatAchievementTiers.read(client::getVarbitValue);
+		boolean easyCombatAchievements = combatAchievementPoints >= tiers.easy;
+		boolean mediumCombatAchievements = combatAchievementPoints >= tiers.medium;
+		boolean hardCombatAchievements = combatAchievementPoints >= tiers.hard;
+		boolean eliteCombatAchievements = combatAchievementPoints >= tiers.elite || tzTokHelm;
+		boolean masterCombatAchievements = combatAchievementPoints >= tiers.master || vampyricHelm || zukHelm;
+		boolean grandmasterCombatAchievements = combatAchievementPoints >= tiers.grandmaster || zukHelm;
 		boolean questCape = (lastMaximumQuestPoints > 0 && questPoints >= lastMaximumQuestPoints)
 			|| containsAnyItemId(itemIds, ItemID.SKILLCAPE_QP, ItemID.SKILLCAPE_QP_TRIMMED)
 			|| containsAnyItem(items, "Quest point cape", "Quest point cape (t)");
@@ -2338,25 +2339,8 @@ public class ClanMessagesPlugin extends Plugin
 		int effectiveTotalLevel = maxCapeItem ? Math.max(totalLevel, 2376) : totalLevel;
 		int effectiveQuestPoints = questCape ? Math.max(300, questPoints) : questPoints;
 		log.debug("Ranks quest detection: questPoints={}, questCape={}", questPoints, questCape);
-		checks.add("Total level: " + effectiveTotalLevel + (effectiveTotalLevel >= 2376 ? " ✓ (Max)" : effectiveTotalLevel >= 2300 ? " ✓ (2300+)" : " — requer 2300"));
-		checks.add("Quest points: " + (questPoints < 0 ? "— abra o Character Summary e sincronize" : questPoints));
-		checks.add("Quest cape (todas as quests): " + (questCape ? "✓" : "— não obtida"));
-		checks.add(itemStatus("Fire cape", fireCape));
-		checks.add(itemStatus("Infernal cape", infernalCape));
-		checks.add(itemStatus("Dizana's quiver", quiver));
-		checks.add("Combat Achievements Easy (41 pontos): " + achievementStatus(combatAchievementPoints, 41));
-		checks.add("Combat Achievements Medium (161 pontos): " + achievementStatus(combatAchievementPoints, 161));
-		checks.add("Combat Achievements Hard (419 pontos): " + achievementStatus(combatAchievementPoints, 419));
-		checks.add("Combat Achievements Elite (1075 pontos): " + achievementStatus(combatAchievementPoints, 1075, tzTokHelm, "TzTok slayer helmet"));
-		checks.add("Combat Achievements Master (1945 pontos): " + achievementStatus(combatAchievementPoints, 1945, vampyricHelm || zukHelm, "Vampyric slayer helmet"));
-		checks.add("Combat Achievements Grandmaster (2671 pontos): " + achievementStatus(combatAchievementPoints, 2671, zukHelm, "TzKal slayer helmet"));
-		checks.add("Passo 1: equipe ou coloque as capas no inventário para detectar os itens.");
-		checks.add("Passo 2: abra a aba Combat Achievements no jogo para carregar seus pontos.");
-		checks.add("Passo 3: abra a categoria/tier desejada e clique novamente em Sincronizar.");
-		checks.add("Passo 4: abra a página do Inferno no Collection Log para conferir o registro local.");
-		checks.add("EHB não é considerado no cálculo dos ranks.");
-		checks.add("Combat Achievements: sincronize com a aba correspondente aberta.");
-		String rank = highestPossibleRank(effectiveTotalLevel, effectiveQuestPoints, questCape, fireCape, infernalCape, quiver,
+		int ehb = RankEhb.hoursOf(accountEhb, accountCacheKey(accountName));
+		String rank = highestPossibleRank(ehb, effectiveTotalLevel, effectiveQuestPoints, questCape, fireCape, infernalCape, quiver,
 			diaryCape, maxCape, easyCombatAchievements, mediumCombatAchievements, hardCombatAchievements,
 			eliteCombatAchievements, masterCombatAchievements, grandmasterCombatAchievements);
 		String advice = rankSyncCompleted ? rankAdvice(rank, effectiveTotalLevel, effectiveQuestPoints, questCape,
@@ -2366,22 +2350,30 @@ public class ClanMessagesPlugin extends Plugin
 		String clanRank = currentClanRankTitle(accountName);
 		String nextRank = rankSyncCompleted ? nextRegularRankTarget(clanRank, rank) : "em análise";
 		java.util.List<String> nextChecks = rankSyncCompleted
-			? missingRequirements(requirementsForRank(nextRank, effectiveTotalLevel, questPoints, questCape, fireCape,
-				infernalCape, quiver, diaryCape, maxCape, rankBankLoaded, combatAchievementPoints,
+			? missingRequirements(requirementsForRank(nextRank, ehb, effectiveTotalLevel, questPoints, questCape, fireCape,
+				infernalCape, quiver, diaryCape, maxCape, rankBankLoaded, combatAchievementPoints, tiers,
 				easyCombatAchievements, mediumCombatAchievements, hardCombatAchievements,
 				eliteCombatAchievements, masterCombatAchievements, grandmasterCombatAchievements))
 			: java.util.Collections.emptyList();
 		java.util.List<String> overviewChecks = rankSyncCompleted
-			? rankOverviewChecks(effectiveTotalLevel, questPoints, questCape, fireCape, infernalCape, quiver,
-				diaryCape, maxCape, rankBankLoaded, combatAchievementPoints, easyCombatAchievements,
+			? rankOverviewChecks(ehb, effectiveTotalLevel, questPoints, questCape, fireCape, infernalCape, quiver,
+				diaryCape, maxCape, rankBankLoaded, combatAchievementPoints, tiers, easyCombatAchievements,
 				mediumCombatAchievements, hardCombatAchievements, eliteCombatAchievements,
 				masterCombatAchievements, grandmasterCombatAchievements)
 			: java.util.Collections.emptyList();
+		java.util.List<String> details = new ArrayList<>();
+		details.add("Rank atual no clã: " + clanRank);
+		// Without the hints written for the player ("— coloque no inventário...").
+		for (String check : overviewChecks) details.add(check.replaceFirst(" — .*", ""));
+		rankDetails = details;
+		rankDetailsAccount = accountCacheKey(accountName);
 		panel.updateRanks(accountName, clanRank, currentClanRankIcon(accountName),
 			displayedRank, clanRankIconFor(displayedRank), nextRank, clanRankIconFor(nextRank),
 			nextChecks, overviewChecks, advice);
 		maybeNotifyAvailableRank(accountName, clanRank, rank,
-			rankBankLoaded && questPoints >= 0 && combatAchievementPoints >= 0);
+			rankBankLoaded && questPoints >= 0 && combatAchievementPoints >= 0
+				// Do not announce a rank that needs EHB before it is known.
+				&& (ehb >= 0 || RankEhb.required(rank) == 0));
 		if (explicitSync)
 		{
 			lastRankFullRefreshNanos = System.nanoTime();
@@ -2642,10 +2634,10 @@ public class ClanMessagesPlugin extends Plugin
 		return missing;
 	}
 
-	private static java.util.List<String> rankOverviewChecks(int totalLevel, int questPoints, boolean questCape,
+	private static java.util.List<String> rankOverviewChecks(int ehb, int totalLevel, int questPoints, boolean questCape,
 		boolean fireCape, boolean infernalCape, boolean quiver, boolean diaryCape, boolean maxCape,
-		boolean bankLoaded, int combatAchievementPoints, boolean easy, boolean medium, boolean hard,
-		boolean elite, boolean master, boolean grandmaster)
+		boolean bankLoaded, int combatAchievementPoints, CombatAchievementTiers tiers, boolean easy, boolean medium,
+		boolean hard, boolean elite, boolean master, boolean grandmaster)
 	{
 		java.util.List<String> result = new ArrayList<>();
 		if (!bankLoaded) result.add("! Abra o banco uma vez<br>para verificar seus itens");
@@ -2663,23 +2655,38 @@ public class ClanMessagesPlugin extends Plugin
 		{
 			result.add("✕ Total level: " + totalLevel + "/2376 — equivalente à Max cape");
 		}
-		String caTier = grandmaster ? "Grandmaster" : master ? "Master" : elite ? "Elite"
-			: hard ? "Hard" : medium ? "Medium" : easy ? "Easy" : "Nenhum tier";
-		if (combatAchievementPoints < 0)
-			result.add("! Combat Achievements ainda não carregado");
-		else
-			result.add((easy ? "✓ " : "✕ ") + "Combat Achievements: " + caTier
-				+ " (" + combatAchievementPoints + " pontos)");
+		result.addAll(combatChecks(combatAchievementPoints, tiers,
+			grandmaster ? 6 : master ? 5 : elite ? 4 : hard ? 3 : medium ? 2 : easy ? 1 : 0));
+		result.add(RankEhb.overview(ehb));
 		return result;
 	}
 
-	private static java.util.List<String> requirementsForRank(String rank, int totalLevel, int questPoints,
+	/** The tier that is done and the next one, so that a green line is not read as all of them. */
+	static java.util.List<String> combatChecks(int points, CombatAchievementTiers tiers, int done)
+	{
+		java.util.List<String> result = new ArrayList<>();
+		String[] names = {"Easy", "Medium", "Hard", "Elite", "Master", "Grandmaster"};
+		int[] needed = {tiers.easy, tiers.medium, tiers.hard, tiers.elite, tiers.master, tiers.grandmaster};
+		if (done > 0) result.add("✓ CA " + names[done - 1] + " concluído");
+		if (points < 0)
+			result.add("! Combat Achievements ainda não carregado");
+		else if (done < names.length)
+		{
+			int left = needed[done] - points;
+			result.add("! CA " + names[done] + (left == 1 ? ": falta 1 pt" : ": faltam " + left + " pts"));
+		}
+		return result;
+	}
+
+	static java.util.List<String> requirementsForRank(String rank, int ehb, int totalLevel, int questPoints,
 		boolean questCape, boolean fireCape, boolean infernalCape, boolean quiver, boolean diaryCape,
-		boolean maxCape, boolean bankLoaded, int combatAchievementPoints, boolean easy, boolean medium, boolean hard,
-		boolean elite, boolean master, boolean grandmaster)
+		boolean maxCape, boolean bankLoaded, int combatAchievementPoints, CombatAchievementTiers tiers, boolean easy,
+		boolean medium, boolean hard, boolean elite, boolean master, boolean grandmaster)
 	{
 		java.util.List<String> result = new ArrayList<>();
 		if (rank == null) return result;
+		int requiredEhb = RankEhb.required(rank);
+		if (requiredEhb > 0) result.add(RankEhb.requirement(ehb, requiredEhb));
 		switch (rank.toLowerCase(java.util.Locale.ROOT))
 		{
 			case "soldado":
@@ -2692,40 +2699,40 @@ public class ClanMessagesPlugin extends Plugin
 			case "aluno":
 				result.add(pointsRequirement("Quest points", questPoints, 250, "abra o Character Summary"));
 				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Easy", combatAchievementPoints, 41, easy));
+				result.add(caRequirement("Combat Achievements Easy", combatAchievementPoints, tiers.easy, easy));
 				break;
 			case "sargento":
 				result.add(pointsRequirement("Quest points", questPoints, 300, "abra o Character Summary"));
 				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Medium", combatAchievementPoints, 161, medium));
+				result.add(caRequirement("Combat Achievements Medium", combatAchievementPoints, tiers.medium, medium));
 				break;
 			case "cadete":
 				result.add(itemRequirement("Quest cape", questCape, bankLoaded));
 				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Hard", combatAchievementPoints, 419, hard));
+				result.add(caRequirement("Combat Achievements Hard", combatAchievementPoints, tiers.hard, hard));
 				break;
 			case "tenente":
 				result.add(itemRequirement("Quest cape", questCape, bankLoaded));
 				result.add(itemRequirement("Dizana's quiver ou Infernal cape", quiver || infernalCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Elite", combatAchievementPoints, 1075, elite));
+				result.add(caRequirement("Combat Achievements Elite", combatAchievementPoints, tiers.elite, elite));
 				break;
 			case "capitão":
 				result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
 				result.add(itemRequirement("Dizana's quiver", quiver, bankLoaded));
 				result.add(itemRequirement("Infernal cape", infernalCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Master", combatAchievementPoints, 1945, master));
+				result.add(caRequirement("Combat Achievements Master", combatAchievementPoints, tiers.master, master));
 				break;
 			case "major":
 				result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
 				result.add(itemRequirement("Dizana's quiver", quiver, bankLoaded));
 				result.add(itemRequirement("Infernal cape", infernalCape, bankLoaded));
 				result.add(pointsRequirement("Total level", totalLevel, 2300, "entre no jogo"));
-				result.add(caRequirement("Combat Achievements Master", combatAchievementPoints, 1945, master));
+				result.add(caRequirement("Combat Achievements Master", combatAchievementPoints, tiers.master, master));
 				break;
 			case "coronel":
 				result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
 				result.add(itemRequirement("Max cape ou 2376 total", maxCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Grandmaster", combatAchievementPoints, 2671, grandmaster));
+				result.add(caRequirement("Combat Achievements Grandmaster", combatAchievementPoints, tiers.grandmaster, grandmaster));
 				break;
 			default:
 				break;
@@ -2925,19 +2932,6 @@ public class ClanMessagesPlugin extends Plugin
 		return -1;
 	}
 
-	private static String achievementStatus(int points, int required)
-	{
-		if (points < 0) return "— abra a aba Combat Achievements e sincronize";
-		return points >= required ? "✓" : "— " + points + "/" + required + " pontos";
-	}
-
-	private static String achievementStatus(int points, int required, boolean helmet, String helmetName)
-	{
-		if (points >= required || helmet) return "✓" + (helmet && points < required ? " (" + helmetName + ")" : "");
-		if (points < 0) return "— abra a aba Combat Achievements ou equipe o " + helmetName;
-		return "— " + points + "/" + required + " pontos ou equipe o " + helmetName;
-	}
-
 	private void ensureRankBankAccount(String accountName)
 	{
 		String safeAccount = accountName == null ? "" : accountName;
@@ -2999,16 +2993,6 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		for (int id : ids) if (containsItemId(items, id)) return true;
 		return false;
-	}
-
-	private static String itemStatus(java.util.Set<String> items, String name)
-	{
-		return name + (containsItem(items, name) ? " ✓" : " — equipe ou coloque na bolsa");
-	}
-
-	private static String itemStatus(String name, boolean obtained)
-	{
-		return name + (obtained ? " ✓" : " — equipe ou coloque na bolsa");
 	}
 
 	private static String rankAdvice(String rank, int totalLevel, int questPoints, boolean questCape, boolean fireCape,
@@ -3081,15 +3065,18 @@ public class ClanMessagesPlugin extends Plugin
 		return eligible ? "Você pode solicitar seu novo rank via Discord no canal #ranks.<br>" + nextMessage : nextMessage;
 	}
 
-	private static String highestPossibleRank(int totalLevel, int questPoints, boolean questCape, boolean fireCape,
+	static String highestPossibleRank(int ehb, int totalLevel, int questPoints, boolean questCape, boolean fireCape,
 		boolean infernalCape, boolean quiver, boolean diaryCape, boolean maxCape, boolean easyCombatAchievements,
 		boolean mediumCombatAchievements, boolean hardCombatAchievements, boolean eliteCombatAchievements,
 		boolean masterCombatAchievements, boolean grandmasterCombatAchievements)
 	{
 		if (diaryCape && maxCape && grandmasterCombatAchievements) return "Coronel";
-		if (diaryCape && quiver && infernalCape && totalLevel >= 2300 && masterCombatAchievements) return "Major";
-		if (diaryCape && quiver && infernalCape && masterCombatAchievements) return "Capitão";
-		if (questCape && (quiver || infernalCape) && eliteCombatAchievements) return "Tenente";
+		if (diaryCape && quiver && infernalCape && totalLevel >= 2300 && masterCombatAchievements
+			&& RankEhb.meets(ehb, "Major")) return "Major";
+		if (diaryCape && quiver && infernalCape && masterCombatAchievements
+			&& RankEhb.meets(ehb, "Capitão")) return "Capitão";
+		if (questCape && (quiver || infernalCape) && eliteCombatAchievements
+			&& RankEhb.meets(ehb, "Tenente")) return "Tenente";
 		if (questCape && fireCape && hardCombatAchievements) return "Cadete";
 		if (questPoints >= 300 && fireCape && mediumCombatAchievements) return "Sargento";
 		if (questPoints >= 250 && fireCape && easyCombatAchievements) return "Aluno";
@@ -3829,6 +3816,9 @@ public class ClanMessagesPlugin extends Plugin
 				verifyToken();
 			}
 		}
+		String ehbPlayer = authenticatedPlayerName;
+		if (ehbPlayer != null && !ehbPlayer.isEmpty()
+			&& ehbLookup.retryDue(accountCacheKey(ehbPlayer), System.currentTimeMillis())) lookUpEhb(ehbPlayer);
 		pollRecoveryNotice();
 	}
 
@@ -6488,6 +6478,13 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			if (panel != null) panel.setStatus("Sincronize o rank antes de solicitar");
 			return;
 		}
+		if (RankEhb.required(currentRank) > 0 && !rankRequestStatusKnown
+			&& RankEhb.hoursOf(accountEhb, accountCacheKey(playerName)) < 0)
+		{
+			fetchRankRequestStatus();
+			if (panel != null) panel.setStatus("Verificando seu EHB. Tente de novo em instantes.");
+			return;
+		}
 		String message = playerName + " solicitou um rank: " + currentRank;
 		HttpUrl base = serverBaseUrl();
 		if (base == null)
@@ -6499,6 +6496,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		requestPayload.put("message", message);
 		requestPayload.put("mode", "STAFF");
 		requestPayload.put("playerName", playerName);
+		if (rankDetailsAccount.equals(accountCacheKey(playerName))) requestPayload.put("details", rankDetails);
 		RequestBody body = RequestBody.create(JSON, gson.toJson(requestPayload));
 		Request request = requestBuilder(base.newBuilder().addPathSegment("messages").build()).post(body).build();
 		clanHttp.newCall(request).enqueue(new okhttp3.Callback()
@@ -6553,27 +6551,87 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		if (authenticatedPlayerName == null || authenticatedPlayerName.isEmpty() || panel == null) return;
 		HttpUrl base = serverBaseUrl();
 		if (base == null) return;
+		String playerName = authenticatedPlayerName;
 		Request request = requestBuilder(base.newBuilder().addPathSegments("rank-request/status").build()).get().build();
 		clanHttp.newCall(request).enqueue(new okhttp3.Callback()
 		{
 			@Override public void onFailure(okhttp3.Call call, IOException exception)
 			{
 				log.debug("Unable to fetch rank request status", exception);
+				lookUpEhb(playerName);
 			}
 
 			@Override public void onResponse(okhttp3.Call call, Response response) throws IOException
 			{
 				try (Response ignored = response)
 				{
-					if (!response.isSuccessful() || response.body() == null) return;
+					if (!response.isSuccessful() || response.body() == null)
+					{
+						lookUpEhb(playerName);
+						return;
+					}
 					com.google.gson.JsonObject state = gson.fromJson(response.body().string(), com.google.gson.JsonObject.class);
+					if (!playerName.equals(authenticatedPlayerName)) return;
 					boolean pending = state != null && state.has("pending") && state.get("pending").getAsBoolean();
 					int cooldown = state != null && state.has("cooldownRemaining")
 						? Math.max(0, state.get("cooldownRemaining").getAsInt()) : 0;
+					boolean firstAnswer = !rankRequestStatusKnown;
+					String accountKey = accountCacheKey(playerName);
+					int previousEhb = RankEhb.hoursOf(accountEhb, accountKey);
+					// Older servers do not send it, and null means Wise Old Man has not answered yet.
+					if (state != null && state.has("ehb") && !state.get("ehb").isJsonNull())
+						accountEhb = new RankEhb(accountKey, state.get("ehb").getAsDouble());
+					else lookUpEhb(playerName);
 					rankRequestStatusKnown = true;
 					rankRequestPending = pending;
 					panel.setRankRequestState(pending, cooldown);
+					if (firstAnswer || RankEhb.hoursOf(accountEhb, accountKey) != previousEhb)
+						clientThread.invokeLater(() -> refreshRanksOnClientThread(false));
 				}
+			}
+		});
+	}
+
+	/** The clan server did not send the EHB: ask Wise Old Man, again and again if needed, without any click. */
+	private void lookUpEhb(String playerName)
+	{
+		if (!config.enabled() || !playerName.equals(authenticatedPlayerName)) return;
+		String accountKey = accountCacheKey(playerName);
+		if (!ehbLookup.begin(accountKey, System.currentTimeMillis())) return;
+		Request request = new Request.Builder().url(new HttpUrl.Builder()
+			.scheme("https").host("api.wiseoldman.net").addPathSegments("v2/players").addPathSegment(playerName).build())
+			.header("Accept", "application/json").header("User-Agent", WOM_USER_AGENT).get().build();
+		okhttp3.Call call = clanHttp.newCall(request);
+		call.timeout().timeout(MEMBERSHIP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+		call.enqueue(new okhttp3.Callback()
+		{
+			@Override public void onFailure(okhttp3.Call failed, IOException exception)
+			{
+				finish(null, exception);
+			}
+
+			@Override public void onResponse(okhttp3.Call completed, Response response)
+			{
+				try (Response ignored = response)
+				{
+					if (!response.isSuccessful() || response.body() == null)
+						throw new IOException("WOM HTTP " + response.code());
+					finish(RankEhb.parsePlayer(gson, response.body().string(), accountKey), null);
+				}
+				catch (IOException | RuntimeException exception) { finish(null, exception); }
+			}
+
+			private void finish(RankEhb found, Exception failure)
+			{
+				ehbLookup.finished(accountKey, found != null, System.currentTimeMillis());
+				if (found == null)
+				{
+					log.debug("EHB not available; trying again alone", failure);
+					return;
+				}
+				if (!playerName.equals(authenticatedPlayerName)) return;
+				accountEhb = found;
+				clientThread.invokeLater(() -> refreshRanksOnClientThread(false));
 			}
 		});
 	}

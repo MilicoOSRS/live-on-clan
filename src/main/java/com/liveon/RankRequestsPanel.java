@@ -25,6 +25,7 @@ final class RankRequestsPanel extends JPanel
 	private final DefaultTableModel tableModel;
 	private final JLabel statusLabel;
 	private final JTextArea activityLog = new JTextArea(7, 20);
+	private final JTextArea details = new JTextArea();
 	private java.util.List<RankRequest> currentRequests = new java.util.ArrayList<>();
 
 	RankRequestsPanel(Runnable refreshAction, java.util.function.Consumer<Integer> deleteAction, java.util.function.Consumer<RankRequest> confirmAction, java.util.function.Consumer<RankRequest> declineAction)
@@ -61,11 +62,22 @@ final class RankRequestsPanel extends JPanel
 				return label;
 			}
 		});
+		// Names have up to 12 characters and must fit whole.
+		int[] widths = {88, 81, 45};
+		for (int column = 0; column < widths.length; column++)
+			requestsTable.getColumnModel().getColumn(column).setPreferredWidth(widths[column]);
 		requestsTable.setPreferredScrollableViewportSize(new Dimension(220, 175));
 		JScrollPane scrollPane = new JScrollPane(requestsTable);
 		scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
 		scrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
 		add(scrollPane, BorderLayout.CENTER);
+		requestsTable.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+		requestsTable.getSelectionModel().addListSelectionListener(event -> showDetails());
+		details.setEditable(false);
+		details.setLineWrap(true);
+		details.setWrapStyleWord(true);
+		details.setBorder(BorderFactory.createTitledBorder("Dados do pedido"));
+		details.setVisible(false);
 
 		JPanel actions = new JPanel(new GridLayout(1, 3, 3, 0));
 		JButton confirm = new JButton("Aceitar");
@@ -127,7 +139,10 @@ final class RankRequestsPanel extends JPanel
 		activityScrollPane.setPreferredSize(new Dimension(220, 105));
 
 		JPanel footer = new JPanel(new BorderLayout(5, 5));
-		footer.add(actions, BorderLayout.NORTH);
+		JPanel selected = new JPanel(new BorderLayout(5, 5));
+		selected.add(details, BorderLayout.NORTH);
+		selected.add(actions, BorderLayout.SOUTH);
+		footer.add(selected, BorderLayout.NORTH);
 		footer.add(activityScrollPane, BorderLayout.CENTER);
 		add(footer, BorderLayout.SOUTH);
 	}
@@ -136,15 +151,50 @@ final class RankRequestsPanel extends JPanel
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			currentRequests = new java.util.ArrayList<>(requests);
+			// The list is reloaded every few seconds: keep the request the staff is looking at selected.
+			int selectedRow = requestsTable.getSelectedRow();
+			int selectedId = selectedRow >= 0 && selectedRow < currentRequests.size() ? currentRequests.get(selectedRow).id : -1;
 			tableModel.setRowCount(0);
+			currentRequests = new java.util.ArrayList<>(requests);
 			for (RankRequest req : requests)
 			{
 				tableModel.addRow(new Object[]{req.playerName, req.rankName, formatDate(req.createdAt)});
 			}
+			for (int row = 0; row < currentRequests.size(); row++)
+				if (currentRequests.get(row).id == selectedId) requestsTable.setRowSelectionInterval(row, row);
+			showDetails();
 			// Do not display total count next to refresh button; keep statusLabel for transient messages
 statusLabel.setText("");
 		});
+	}
+
+	private void showDetails()
+	{
+		int row = requestsTable.getSelectedRow();
+		String text = row >= 0 && row < currentRequests.size() ? detailsText(currentRequests.get(row)) : "";
+		details.setText(text);
+		details.setVisible(!text.isEmpty());
+		revalidate();
+		repaint();
+	}
+
+	static String detailsText(RankRequest request)
+	{
+		StringBuilder text = new StringBuilder();
+		if (request.ehbRequired > 0)
+			text.append(RankEhb.requirement(request.ehb == null ? -1 : request.ehb, request.ehbRequired)
+				.replaceFirst(" — .*", ""));
+		if (request.details != null)
+		{
+			for (String line : request.details)
+			{
+				// The EHB above comes from the clan server; the one in the list was sent by the player.
+				if (line == null || line.matches("^. EHB.*")) continue;
+				if (text.length() > 0) text.append('\n');
+				text.append(line);
+			}
+		}
+		return text.toString();
 	}
 
 	void setStatus(String text)
@@ -193,6 +243,10 @@ statusLabel.setText("");
 		String rankName;
 		@SerializedName("created_at")
 		String createdAt;
+		List<String> details;
+		Integer ehb;
+		@SerializedName("ehb_required")
+		int ehbRequired;
 
 		RankRequest() { }
 
