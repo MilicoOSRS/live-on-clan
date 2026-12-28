@@ -119,6 +119,17 @@ public interface ClanMessagesConfig extends Config
 	}
 
 	@ConfigItem(
+		keyName = "sessionSummaryEnabled",
+		name = "Resumo da sessão",
+		description = "Mostra no painel seu tempo, XP, EHB e drops desde que entrou no jogo. Fica só no seu computador",
+		position = 8
+	)
+	default boolean sessionSummaryEnabled()
+	{
+		return true;
+	}
+
+	@ConfigItem(
 		keyName = "discordDropMinimumValue",
 		name = "Valor minimo do drop",
 		description = "Valor GE minimo para publicar um drop",

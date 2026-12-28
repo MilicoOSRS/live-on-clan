@@ -49,6 +49,7 @@ final class LiveOnPanel extends JPanel
 	private final JLabel pinnedNotice = new JLabel("<html><font color='#ff981f'>&#128204; Aviso</font><br><font color='#a0a0a0'>Nenhum aviso fixado.</font></html>");
 	private String panelNotice;
 	private String pinnedBroadcast;
+	private final SessionSection sessionSection = new SessionSection();
 	private final AgendaSection agendaSection = new AgendaSection();
 	private final JPanel recentActivities = new JPanel();
 	private final Set<String> expandedActivities = new HashSet<>();
@@ -74,6 +75,7 @@ final class LiveOnPanel extends JPanel
 		notice.setBackground(LiveOnTheme.CARD);
 		LiveOnTheme.roundCard(notice, LiveOnTheme.ORANGE, new java.awt.Insets(7, 8, 7, 6));
 		notice.add(pinnedNotice);
+		home.add(sessionSection);
 		home.add(notice);
 		home.add(javax.swing.Box.createVerticalStrut(8));
 		home.add(agendaSection);
@@ -137,6 +139,11 @@ final class LiveOnPanel extends JPanel
 		updatePinnedNotice(null);
 		updateOnline(Collections.emptyList());
 		updateRecent(Collections.emptyList());
+	}
+
+	SessionSection sessionSection()
+	{
+		return sessionSection;
 	}
 
 	AgendaSection agendaSection()

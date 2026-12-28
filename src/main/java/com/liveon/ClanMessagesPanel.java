@@ -1366,6 +1366,12 @@ final class ClanMessagesPanel extends PluginPanel
 		SwingUtilities.invokeLater(() -> liveOnTab.agendaSection().connect(agenda, toggleReminderAction));
 	}
 
+	/** Null hides it. */
+	void showSession(SessionSummary.Snapshot session)
+	{
+		SwingUtilities.invokeLater(() -> liveOnTab.sessionSection().show(session));
+	}
+
 	void updateAgenda()
 	{
 		SwingUtilities.invokeLater(() -> liveOnTab.agendaSection().render());
