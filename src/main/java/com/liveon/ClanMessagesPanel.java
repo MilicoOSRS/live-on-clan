@@ -1361,6 +1361,16 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		SwingUtilities.invokeLater(() -> sentMessagesStatus.setText(text));
 	}
+	void connectAgenda(ClanAgenda agenda, java.util.function.LongConsumer toggleReminderAction)
+	{
+		SwingUtilities.invokeLater(() -> liveOnTab.agendaSection().connect(agenda, toggleReminderAction));
+	}
+
+	void updateAgenda()
+	{
+		SwingUtilities.invokeLater(() -> liveOnTab.agendaSection().render());
+	}
+
 	void updatePanelNotice(String message)
 	{
 		SwingUtilities.invokeLater(() ->

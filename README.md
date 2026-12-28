@@ -41,6 +41,10 @@ Consulte os melhores tempos dos membros verificados do Live On. A participação
 
 Veja quais membros vinculados estão ao vivo na Twitch, abra a transmissão pelo painel e encontre a identificação **LIVE** no chat e na lista do clã.
 
+## Agenda de eventos
+
+Os próximos eventos do clã aparecem no painel com contagem regressiva. Clique em **Me avisar** para receber um aviso do RuneLite 15 minutos antes.
+
 ## Drops e pets no Discord
 
 Opcionalmente, o plugin publica drops elegíveis e pets no Discord do clã com captura do jogo e informações do drop. Filtros de valor, item e origem reduzem publicações desnecessárias; drops de PvP e mundos temporários são desconsiderados.

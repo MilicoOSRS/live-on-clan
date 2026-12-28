@@ -159,6 +159,7 @@ public class ClanMessagesPlugin extends Plugin
 	// Internal script called by rebuildchatbox after the vanilla clan rank is resolved.
 	private static final int ADD_CHATBOX_MESSAGE_SCRIPT = 4483;
 	private static final Pattern COLOR_TAG_PATTERN = Pattern.compile("<col=[0-9a-fA-F]{6}>|</col>");
+	private static final String AGENDA_REMINDERS_KEY = "agendaReminders";
 	private static final String WOM_USER_AGENT = "Live-On-RuneLite-Plugin";
 	// Drop exceptions modelled after Dink's loot filters. A trailing '*' matches
 	// item variants. Official RuneLite loot events remain the source of truth.
@@ -239,6 +240,7 @@ public class ClanMessagesPlugin extends Plugin
 	@Inject private ClanMessagesConfig config;
 	@Inject private ConfigManager configManager;
 	@Inject private OverlayManager overlayManager;
+	@Inject private net.runelite.client.Notifier notifier;
 
 	private ScheduledExecutorService executor;
 	private volatile DropDeliveryClient dropDeliveryClient;
@@ -275,6 +277,7 @@ public class ClanMessagesPlugin extends Plugin
 	private ClanBadgeOverlay clanBadgeOverlay;
 	private ManualBingoClient manualBingo;
 	private SyncClient syncClient;
+	private final ClanAgenda agenda = new ClanAgenda();
 	/** RuneLite's client plus the account key on requests to the clan server. */
 	private OkHttpClient clanHttp;
 	private AccountLink accountLink;
@@ -466,6 +469,9 @@ public class ClanMessagesPlugin extends Plugin
 				return syncClient.newCall(request.build());
 			});
 		panel.setLinkAction(accountLink::start);
+		agenda.loadReminders(configManager.getConfiguration("live-on-clan-messages", AGENDA_REMINDERS_KEY));
+		panel.connectAgenda(agenda, id -> configManager.setConfiguration("live-on-clan-messages",
+			AGENDA_REMINDERS_KEY, agenda.toggleReminder(id)));
 		panel.setPbParticipationEnabled(config.pbRankingEnabled());
 
 		panel.setMvpParticipationEnabled(config.statsEnabled());
@@ -3816,6 +3822,10 @@ public class ClanMessagesPlugin extends Plugin
 				verifyToken();
 			}
 		}
+		if (!isTemporaryLootWorld())
+		if (config.enabled() && client.getTickCount() % 10 == 0)
+			for (String reminder : agenda.dueReminders(java.time.Instant.now().getEpochSecond(), java.time.ZoneId.systemDefault()))
+				notifier.notify("Live On: " + reminder);
 		String ehbPlayer = authenticatedPlayerName;
 		if (ehbPlayer != null && !ehbPlayer.isEmpty()
 			&& ehbLookup.retryDue(accountCacheKey(ehbPlayer), System.currentTimeMillis())) lookUpEhb(ehbPlayer);
@@ -5003,6 +5013,32 @@ public class ClanMessagesPlugin extends Plugin
 		fetchClanTags();
 		fetchRecentActivities();
 		fetchPanelNotice();
+		fetchAgenda();
+	}
+
+	/** Older servers answer 404: the section just stays hidden. */
+	private void fetchAgenda()
+	{
+		if (client.getGameState() != GameState.LOGGED_IN || authenticatedPlayerName == null
+			|| authenticatedPlayerName.isEmpty()) return;
+		getJson("agenda", new okhttp3.Callback()
+		{
+			@Override public void onFailure(okhttp3.Call call, IOException exception)
+			{
+				log.debug("Unable to fetch the clan agenda", exception);
+			}
+
+			@Override public void onResponse(okhttp3.Call call, Response response) throws IOException
+			{
+				try (Response ignored = response)
+				{
+					if (!response.isSuccessful() || response.body() == null) return;
+					ClanAgenda.Payload payload = gson.fromJson(response.body().string(), ClanAgenda.Payload.class);
+					agenda.update(payload == null ? null : payload.events);
+					if (panel != null) panel.updateAgenda();
+				}
+			}
+		});
 	}
 
 	private void fetchPanelNotice()
