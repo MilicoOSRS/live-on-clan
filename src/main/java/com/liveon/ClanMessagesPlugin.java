@@ -42,6 +42,7 @@ import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
 import net.runelite.api.gameval.VarClientID;
+import net.runelite.api.gameval.VarPlayerID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
@@ -163,6 +164,7 @@ public class ClanMessagesPlugin extends Plugin
 	/** Time and experience, about every three seconds; a kill or a drop shows up on its own tick. */
 	private static final int SESSION_PANEL_TICKS = 5;
 	private static final long EHB_RATES_RETRY_MILLIS = 5 * 60_000;
+	private static final String RANK_MEMORY_KEY = "rankItems.";
 	private static final String AGENDA_REMINDERS_KEY = "agendaReminders";
 	private static final String WOM_USER_AGENT = "Live-On-RuneLite-Plugin";
 	// Drop exceptions modelled after Dink's loot filters. A trailing '*' matches
@@ -327,7 +329,6 @@ public class ClanMessagesPlugin extends Plugin
 	private Boolean pendingPetPreviouslyOwned;
 	private int pendingPetTicks;
 	private String questAccount = "";
-	private boolean rankSyncCompleted;
 	private boolean rankWidgetRefreshPending;
 	private ScheduledFuture<?> rankBankRefreshTask;
 	private final AtomicLong rankBankRefreshGeneration = new AtomicLong();
@@ -336,6 +337,13 @@ public class ClanMessagesPlugin extends Plugin
 	private final java.util.Set<Integer> rankBankItemIds = new java.util.HashSet<>();
 	private String rankBankAccount = "";
 	private boolean rankBankLoaded;
+	private volatile boolean rankRefreshDue;
+	private final ClanRankWatch clanRankWatch = new ClanRankWatch();
+	private RankMemory rankMemory = new RankMemory();
+	private String rankMemoryAccount = "";
+	/** What only the clan website knows about the account, for the General rank. */
+	private volatile com.google.gson.JsonObject siteProgress;
+	private volatile String siteProgressAccount = "";
 	private int lastObservedRankTotalLevel = -1;
 	private java.util.Set<Integer> lastCarriedRankItemIds;
 	private volatile boolean rankRequestStatusKnown;
@@ -467,7 +475,7 @@ public class ClanMessagesPlugin extends Plugin
 		clanBadgeOverlay = new ClanBadgeOverlay(client, this);
 		overlayManager.add(clanBadgeOverlay);
 		net.runelite.client.util.AsyncBufferedImage mvpDropIcon = itemManager.getImage(ItemID.COINS_10000);
-		panel = new ClanMessagesPanel(() -> publishDraft("BROADCAST"), () -> publishDraft("CLAN"), () -> verifyToken(true), this::clearMessages, this::refreshRanks, this::resetRanks, this::requestRank, this::fetchRankRequests, this::deleteRankRequest, this::confirmRankRequest, this::declineRankRequest, this::fetchSentMessages, this::deleteSentMessage, this::resendSentMessage, this::togglePinnedMessage, this::publishPanelNotice, this::removePanelNotice, this::saveEventOverlay, this::fetchLives, this::saveLiveChannel, this::deleteLiveChannel, this::fetchMvpMembers, this::saveMvpMember, this::deleteMvpMember, this::fetchClanTags, this::createClanTag, this::addClanTagMember, this::deleteClanTag, this::removeClanTagMember, this::fetchPbCategories, this::fetchPbRanking, config.staffAccessKey(), this::saveStaffAccessKey, mvpDropIcon);
+		panel = new ClanMessagesPanel(() -> publishDraft("BROADCAST"), () -> publishDraft("CLAN"), () -> verifyToken(true), this::clearMessages, this::refreshRanks, this::requestRank, this::fetchRankRequests, this::deleteRankRequest, this::confirmRankRequest, this::declineRankRequest, this::fetchSentMessages, this::deleteSentMessage, this::resendSentMessage, this::togglePinnedMessage, this::publishPanelNotice, this::removePanelNotice, this::saveEventOverlay, this::fetchLives, this::saveLiveChannel, this::deleteLiveChannel, this::fetchMvpMembers, this::saveMvpMember, this::deleteMvpMember, this::fetchClanTags, this::createClanTag, this::addClanTagMember, this::deleteClanTag, this::removeClanTagMember, this::fetchPbCategories, this::fetchPbRanking, config.staffAccessKey(), this::saveStaffAccessKey, mvpDropIcon);
 		manualBingo = new ManualBingoClient(gson, panel,
 			() -> config.enabled() ? authenticatedPlayerName : "", () -> isStaff && hasStaffAccessKey(),
 			() -> isDeputyOwner, (path, body) -> {
@@ -484,7 +492,6 @@ public class ClanMessagesPlugin extends Plugin
 		panel.setPbParticipationEnabled(config.pbRankingEnabled());
 
 		panel.setMvpParticipationEnabled(config.statsEnabled());
-		panel.clearRankDetails();
 		if (config.enabled())
 		{
 			panel.setConnectionDisabled(false);
@@ -985,6 +992,7 @@ public class ClanMessagesPlugin extends Plugin
 	@Subscribe
 	public void onScriptPostFired(ScriptPostFired event)
 	{
+		if (event.getScriptId() == ScriptID.COLLECTION_DRAW_LIST) readPetsPage();
 		if (event.getScriptId() == ScriptID.CLAN_SIDEPANEL_DRAW
 			&& clanLiveBadgeDecorator != null)
 		{
@@ -2053,40 +2061,27 @@ public class ClanMessagesPlugin extends Plugin
 			|| worldTypes.contains(WorldType.FRESH_START_WORLD);
 	}
 
+	/** Leagues, Deadman and test worlds have their own levels, bank and log, that say nothing about the ranks. */
+	static boolean hasOwnProgress(java.util.Set<WorldType> worldTypes)
+	{
+		return worldTypes.contains(WorldType.SEASONAL)
+			|| worldTypes.contains(WorldType.DEADMAN)
+			|| worldTypes.contains(WorldType.BETA_WORLD)
+			|| worldTypes.contains(WorldType.TOURNAMENT_WORLD)
+			|| worldTypes.contains(WorldType.NOSAVE_MODE)
+			|| worldTypes.contains(WorldType.QUEST_SPEEDRUNNING)
+			|| worldTypes.contains(WorldType.FRESH_START_WORLD);
+	}
+
 	private void refreshRanks()
 	{
-		rankSyncCompleted = true;
 		clientThread.invoke(() -> refreshRanksOnClientThread(true));
 	}
 
+	/** Entering the game reports every level and item at once: they share one calculation, on the next tick. */
 	private void refreshRanksAutomatically()
 	{
-		rankSyncCompleted = true;
-		clientThread.invoke(() -> refreshRanksOnClientThread(false));
-	}
-
-	private void resetRanks()
-	{
-		lastCombatAchievementPoints = -1;
-		if (!combatAchievementAccount.isEmpty())
-		{
-			String key = "combatAchievementPoints.v2." + accountCacheKey(combatAchievementAccount);
-			configManager.unsetConfiguration("live-on-clan-messages", key);
-		}
-		combatAchievementAccount = "";
-		lastQuestPoints = -1;
-		lastMaximumQuestPoints = -1;
-		lastObservedRankTotalLevel = -1;
-		lastCarriedRankItemIds = null;
-		questAccount = "";
-		rankWidgetRefreshPending = false;
-		cancelRankBankRefresh();
-		rankSyncCompleted = false;
-		rankBankItems.clear();
-		rankBankItemIds.clear();
-		rankBankAccount = "";
-		rankBankLoaded = false;
-		if (panel != null) panel.resetRanks();
+		rankRefreshDue = true;
 	}
 
 	@Subscribe
@@ -2094,7 +2089,7 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		if (event.getContainerId() == InventoryID.BANK)
 		{
-			if (client.getLocalPlayer() == null) return;
+			if (client.getLocalPlayer() == null || hasOwnProgress(client.getWorldType())) return;
 			ensureRankBankAccount(client.getLocalPlayer().getName());
 			java.util.Set<Integer> bankIds = new java.util.HashSet<>();
 			collectItemIds(event.getItemContainer(), bankIds);
@@ -2105,7 +2100,6 @@ public class ClanMessagesPlugin extends Plugin
 			collectItemNames(event.getItemContainer(), rankBankItems);
 			rankBankItemIds.addAll(bankIds);
 			rankBankLoaded = true;
-			rankSyncCompleted = true;
 			scheduleRankBankRefresh();
 		}
 		else if ((event.getContainerId() == InventoryID.INV
@@ -2305,6 +2299,12 @@ public class ClanMessagesPlugin extends Plugin
 	private void refreshRanksOnClientThread(boolean explicitSync)
 	{
 		if (panel == null || client.getLocalPlayer() == null) return;
+		if (hasOwnProgress(client.getWorldType()))
+		{
+			clanRankWatch.shown(currentClanRankValue());
+			panel.updateRanks(null);
+			return;
+		}
 		String accountName = client.getLocalPlayer().getName();
 		ensureRankBankAccount(accountName);
 		java.util.Set<String> items = new java.util.HashSet<>();
@@ -2342,6 +2342,7 @@ public class ClanMessagesPlugin extends Plugin
 		boolean infernalCape = containsAnyItemId(itemIds, ItemID.INFERNAL_CAPE, ItemID.INFERNAL_CAPE_BROKEN)
 			|| infernalMaxCape
 			|| zukHelm || containsItemVariant(items, "Infernal cape");
+		java.util.Set<RankMemory.Found> seen = java.util.EnumSet.noneOf(RankMemory.Found.class);
 		boolean fireCape = containsItemId(itemIds, ItemID.TZHAAR_CAPE_FIRE)
 			|| containsItemVariant(items, "Fire cape") || infernalCape;
 		boolean quiver = containsAnyItemId(itemIds, ItemID.DIZANAS_QUIVER_UNCHARGED, ItemID.DIZANAS_QUIVER_CHARGED,
@@ -2377,58 +2378,125 @@ public class ClanMessagesPlugin extends Plugin
 		boolean eliteCombatAchievements = combatAchievementPoints >= tiers.elite || tzTokHelm;
 		boolean masterCombatAchievements = combatAchievementPoints >= tiers.master || vampyricHelm || zukHelm;
 		boolean grandmasterCombatAchievements = combatAchievementPoints >= tiers.grandmaster || zukHelm;
-		boolean questCape = (lastMaximumQuestPoints > 0 && questPoints >= lastMaximumQuestPoints)
-			|| containsAnyItemId(itemIds, ItemID.SKILLCAPE_QP, ItemID.SKILLCAPE_QP_TRIMMED)
+		boolean questCapeItem = containsAnyItemId(itemIds, ItemID.SKILLCAPE_QP, ItemID.SKILLCAPE_QP_TRIMMED)
 			|| containsAnyItem(items, "Quest point cape", "Quest point cape (t)");
 		boolean diaryCape = containsAnyItemId(itemIds, ItemID.SKILLCAPE_AD, ItemID.SKILLCAPE_AD_TRIMMED)
 			|| containsItem(items, "Achievement diary cape");
 		boolean maxCapeItem = containsAnyItemId(itemIds, ItemID.SKILLCAPE_MAX, ItemID.SKILLCAPE_MAX_WORN)
 			|| infernalMaxCape || dizanasMaxCape
 			|| containsAnyItem(items, "Max cape", "Max cape (t)");
-		boolean maxCape = totalLevel >= 2376 || maxCapeItem;
-		int effectiveTotalLevel = maxCapeItem ? Math.max(totalLevel, 2376) : totalLevel;
-		int effectiveQuestPoints = questCape ? Math.max(300, questPoints) : questPoints;
-		log.debug("Ranks quest detection: questPoints={}, questCape={}", questPoints, questCape);
-		int ehb = RankEhb.hoursOf(accountEhb, accountCacheKey(accountName));
-		String rank = highestPossibleRank(ehb, effectiveTotalLevel, effectiveQuestPoints, questCape, fireCape, infernalCape, quiver,
-			diaryCape, maxCape, easyCombatAchievements, mediumCombatAchievements, hardCombatAchievements,
-			eliteCombatAchievements, masterCombatAchievements, grandmasterCombatAchievements);
-		String advice = rankSyncCompleted ? rankAdvice(rank, effectiveTotalLevel, effectiveQuestPoints, questCape,
-			fireCape, infernalCape, quiver, diaryCape, maxCape, easyCombatAchievements, mediumCombatAchievements,
-			hardCombatAchievements, eliteCombatAchievements, masterCombatAchievements, grandmasterCombatAchievements) : "";
-		String displayedRank = rankSyncCompleted ? rank : "não sincronizado";
+		if (questCapeItem) seen.add(RankMemory.Found.QUEST);
+		if (fireCape) seen.add(RankMemory.Found.FIRE);
+		if (infernalCape) seen.add(RankMemory.Found.INFERNAL);
+		if (quiver) seen.add(RankMemory.Found.QUIVER);
+		if (diaryCape) seen.add(RankMemory.Found.DIARY);
+		if (maxCapeItem) seen.add(RankMemory.Found.MAX);
+		RankMemory memory = rankMemoryOf(accountName);
+		String remembered = memory.text();
+		java.util.Set<RankMemory.Found> found = memory.update(seen, rankBankLoaded);
+		if (!remembered.equals(memory.text())) saveRankMemory();
+
+		RankRules rules = new RankRules();
+		rules.bankKnown = memory.bankKnown;
+		rules.questCape = (lastMaximumQuestPoints > 0 && questPoints >= lastMaximumQuestPoints)
+			|| found.contains(RankMemory.Found.QUEST);
+		rules.questPoints = rules.questCape ? Math.max(300, questPoints) : questPoints;
+		rules.fireCape = found.contains(RankMemory.Found.FIRE);
+		rules.infernalCape = found.contains(RankMemory.Found.INFERNAL);
+		rules.quiver = found.contains(RankMemory.Found.QUIVER);
+		rules.diaryCape = found.contains(RankMemory.Found.DIARY);
+		rules.maxCape = totalLevel >= 2376 || found.contains(RankMemory.Found.MAX);
+		rules.totalLevel = rules.maxCape ? Math.max(totalLevel, 2376) : totalLevel;
+		rules.combatPoints = combatAchievementPoints;
+		rules.tiers = tiers;
+		rules.easy = easyCombatAchievements;
+		rules.medium = mediumCombatAchievements;
+		rules.hard = hardCombatAchievements;
+		rules.elite = eliteCombatAchievements;
+		rules.master = masterCombatAchievements;
+		rules.grandmaster = grandmasterCombatAchievements;
+		rules.ehb = RankEhb.hoursOf(accountEhb, accountCacheKey(accountName));
+		readGeneralProgress(rules, accountName, memory);
+		log.debug("Ranks quest detection: questPoints={}, questCape={}", questPoints, rules.questCape);
+
+		clanRankWatch.shown(currentClanRankValue());
 		String clanRank = currentClanRankTitle(accountName);
-		String nextRank = rankSyncCompleted ? nextRegularRankTarget(clanRank, rank) : "em análise";
-		java.util.List<String> nextChecks = rankSyncCompleted
-			? missingRequirements(requirementsForRank(nextRank, ehb, effectiveTotalLevel, questPoints, questCape, fireCape,
-				infernalCape, quiver, diaryCape, maxCape, rankBankLoaded, combatAchievementPoints, tiers,
-				easyCombatAchievements, mediumCombatAchievements, hardCombatAchievements,
-				eliteCombatAchievements, masterCombatAchievements, grandmasterCombatAchievements))
-			: java.util.Collections.emptyList();
-		java.util.List<String> overviewChecks = rankSyncCompleted
-			? rankOverviewChecks(ehb, effectiveTotalLevel, questPoints, questCape, fireCape, infernalCape, quiver,
-				diaryCape, maxCape, rankBankLoaded, combatAchievementPoints, tiers, easyCombatAchievements,
-				mediumCombatAchievements, hardCombatAchievements, eliteCombatAchievements,
-				masterCombatAchievements, grandmasterCombatAchievements)
-			: java.util.Collections.emptyList();
 		java.util.List<String> details = new ArrayList<>();
 		details.add("Rank atual no clã: " + clanRank);
-		// Without the hints written for the player ("— coloque no inventário...").
-		for (String check : overviewChecks) details.add(check.replaceFirst(" — .*", ""));
+		details.addAll(rules.details());
 		rankDetails = details;
 		rankDetailsAccount = accountCacheKey(accountName);
-		panel.updateRanks(accountName, clanRank, currentClanRankIcon(accountName),
-			displayedRank, clanRankIconFor(displayedRank), nextRank, clanRankIconFor(nextRank),
-			nextChecks, overviewChecks, advice);
-		maybeNotifyAvailableRank(accountName, clanRank, rank,
-			rankBankLoaded && questPoints >= 0 && combatAchievementPoints >= 0
+		RankView view = new RankView(accountName, clanRank, currentClanRankIcon(accountName), rules, this::clanRankIconFor);
+		panel.updateRanks(view);
+		maybeNotifyAvailableRank(accountName, clanRank, view.best,
+			rules.bankKnown && questPoints >= 0 && combatAchievementPoints >= 0
 				// Do not announce a rank that needs EHB before it is known.
-				&& (ehb >= 0 || RankEhb.required(rank) == 0));
+				&& (rules.ehb >= 0 || RankEhb.required(view.best) == 0));
 		if (explicitSync)
 		{
 			lastRankFullRefreshNanos = System.nanoTime();
 			fetchRankRequestStatus();
 		}
+	}
+
+	private RankMemory rankMemoryOf(String accountName)
+	{
+		String account = accountCacheKey(accountName);
+		if (!account.equals(rankMemoryAccount))
+		{
+			rankMemoryAccount = account;
+			rankMemory = RankMemory.parse(configManager.getConfiguration("live-on-clan-messages", RANK_MEMORY_KEY + account));
+		}
+		return rankMemory;
+	}
+
+	private void saveRankMemory()
+	{
+		configManager.setConfiguration("live-on-clan-messages", RANK_MEMORY_KEY + rankMemoryAccount, rankMemory.text());
+	}
+
+	/** The game knows the collection log total; the diary and, for some accounts, the pets come from the clan website. */
+	private void readGeneralProgress(RankRules rules, String accountName, RankMemory memory)
+	{
+		com.google.gson.JsonObject site = accountCacheKey(accountName).equals(siteProgressAccount) ? siteProgress : null;
+		rules.clanDiary = siteNumber(site, "diary");
+		rules.logged = client.getVarpValue(VarPlayerID.COLLECTION_COUNT);
+		rules.logSlots = client.getVarpValue(VarPlayerID.COLLECTION_COUNT_MAX);
+		log.debug("Ranks collection log: {}/{} from the game", rules.logged, rules.logSlots);
+		if (rules.logged <= 0 || rules.logSlots <= 0)
+		{
+			rules.logged = siteNumber(site, "log");
+			rules.logSlots = siteNumber(site, "logTotal");
+		}
+		// Whoever saw more pets is the newer one; the higher number of slots is always the current one.
+		rules.pets = Math.max(memory.pets, siteNumber(site, "pets"));
+		rules.petSlots = Math.max(memory.petSlots, siteNumber(site, "petsTotal"));
+	}
+
+	private static int siteNumber(com.google.gson.JsonObject progress, String field)
+	{
+		return progress != null && progress.has(field) && progress.get(field).isJsonPrimitive() ? progress.get(field).getAsInt() : -1;
+	}
+
+	/** Client thread. The "All Pets" page of the collection log is open: keep how many are there. */
+	private void readPetsPage()
+	{
+		if (client.getLocalPlayer() == null || client.getLocalPlayer().getName() == null || hasOwnProgress(client.getWorldType())) return;
+		Widget header = client.getWidget(InterfaceID.Collection.HEADER_TEXT);
+		if (header == null || header.getDynamicChildren() == null) return;
+		boolean petsPage = false;
+		boolean changed = false;
+		for (Widget child : header.getDynamicChildren())
+		{
+			String text = child == null || child.getText() == null ? "" : Text.removeTags(child.getText()).trim();
+			if (text.equalsIgnoreCase("All Pets")) petsPage = true;
+			else if (petsPage && text.toLowerCase(java.util.Locale.ROOT).startsWith("obtained"))
+				changed = rankMemoryOf(client.getLocalPlayer().getName()).readPets(text);
+		}
+		if (!changed) return;
+		log.debug("Ranks pets read from the collection log: {}/{}", rankMemory.pets, rankMemory.petSlots);
+		saveRankMemory();
+		refreshRanksAutomatically();
 	}
 
 	private void maybeNotifyAvailableRank(String accountName, String clanRank,
@@ -2439,8 +2507,8 @@ public class ClanMessagesPlugin extends Plugin
 		// The rank comes from whatever clan this account is in inside the game; only accounts the
 		// Wise Old Man group confirmed as Live On members may be told they can request a promotion.
 		if (!isVerifiedMemberKey(accountKey)) return;
-		int currentIndex = regularRankIndex(clanRank);
-		int eligibleIndex = regularRankIndex(eligibleRank);
+		int currentIndex = RankRules.index(clanRank);
+		int eligibleIndex = RankRules.index(eligibleRank);
 		if (!dataComplete || currentIndex < 0 || eligibleIndex < 0)
 		{
 			return;
@@ -2453,7 +2521,7 @@ public class ClanMessagesPlugin extends Plugin
 		String pending = pendingRankNotices.get(accountKey);
 		if (pending != null)
 		{
-			if (eligibleIndex > regularRankIndex(pending)) pendingRankNotices.put(accountKey, eligibleRank);
+			if (eligibleIndex > RankRules.index(pending)) pendingRankNotices.put(accountKey, eligibleRank);
 			return;
 		}
 		pendingRankNotices.put(accountKey, eligibleRank);
@@ -2471,7 +2539,7 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		String eligibleRank = pendingRankNotices.remove(accountKey);
 		if (eligibleRank == null || !config.enabled() || !isVerifiedMemberKey(accountKey)) return;
-		int eligibleIndex = regularRankIndex(eligibleRank);
+		int eligibleIndex = RankRules.index(eligibleRank);
 		Integer notifiedIndex = notifiedRankIndexes.get(accountKey);
 		if (!shouldNotifyAvailableRank(currentIndex, eligibleIndex,
 			notifiedIndex == null ? -1 : notifiedIndex, rankRequestStatusKnown && rankRequestPending)) return;
@@ -2559,6 +2627,14 @@ public class ClanMessagesPlugin extends Plugin
 		return new ImageIcon(scaled);
 	}
 
+	private int currentClanRankValue()
+	{
+		net.runelite.api.clan.ClanSettings settings = client.getClanSettings();
+		if (settings == null || client.getLocalPlayer() == null) return ClanRankWatch.LOADING;
+		net.runelite.api.clan.ClanMember member = settings.findMember(client.getLocalPlayer().getName());
+		return member == null || member.getRank() == null ? ClanRankWatch.NOT_A_MEMBER : member.getRank().getRank();
+	}
+
 	private String currentClanRankTitle(String playerName)
 	{
 		net.runelite.api.clan.ClanSettings settings = client.getClanSettings();
@@ -2637,177 +2713,6 @@ public class ClanMessagesPlugin extends Plugin
 			}
 		}
 		return true;
-	}
-
-	private static final java.util.List<String> REGULAR_RANKS = java.util.Arrays.asList(
-		"recruta", "soldado", "cabo", "aluno", "sargento", "cadete",
-		"tenente", "capitão", "major", "coronel");
-
-	private static int regularRankIndex(String rank)
-	{
-		String normalized = rank == null ? "" : rank.trim().toLowerCase(java.util.Locale.ROOT);
-		if (normalized.equals("helper") || normalized.equals("membro") || normalized.equals("member")) return 0;
-		if (normalized.equals("recruit") || normalized.equals("soldier") || normalized.equals("private")) return 1;
-		if (normalized.equals("corporal")) return 2;
-		if (normalized.equals("novice")) return 3;
-		if (normalized.equals("sergeant")) return 4;
-		if (normalized.equals("cadet")) return 5;
-		if (normalized.equals("lieutenant")) return 6;
-		if (normalized.equals("captain")) return 7;
-		if (normalized.equals("general")) return 8;
-		if (normalized.equals("colonel")) return 9;
-		for (int index = 0; index < REGULAR_RANKS.size(); index++)
-		{
-			if (normalized.equals(REGULAR_RANKS.get(index))) return index;
-		}
-		return -1;
-	}
-
-	private static String nextRegularRankTarget(String currentRank, String eligibleRank)
-	{
-		int current = regularRankIndex(currentRank);
-		int eligible = regularRankIndex(eligibleRank);
-		if (current < 0) return "Cargo especial";
-		int base = Math.max(current, eligible);
-		if (base >= REGULAR_RANKS.size() - 1) return "General — somente via Discord";
-		String target = REGULAR_RANKS.get(base + 1);
-		return target.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + target.substring(1);
-	}
-
-	private static java.util.List<String> missingRequirements(java.util.List<String> requirements)
-	{
-		java.util.List<String> missing = new ArrayList<>();
-		for (String requirement : requirements)
-		{
-			if (!requirement.trim().startsWith("✓")) missing.add(requirement);
-		}
-		return missing;
-	}
-
-	private static java.util.List<String> rankOverviewChecks(int ehb, int totalLevel, int questPoints, boolean questCape,
-		boolean fireCape, boolean infernalCape, boolean quiver, boolean diaryCape, boolean maxCape,
-		boolean bankLoaded, int combatAchievementPoints, CombatAchievementTiers tiers, boolean easy, boolean medium,
-		boolean hard, boolean elite, boolean master, boolean grandmaster)
-	{
-		java.util.List<String> result = new ArrayList<>();
-		if (!bankLoaded) result.add("! Abra o banco uma vez<br>para verificar seus itens");
-		result.add(pointsRequirement("Quest points", questPoints, 300, "aguarde o login carregar"));
-		result.add(itemRequirement("Quest cape", questCape, bankLoaded));
-		result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-		result.add(itemRequirement("Infernal cape", infernalCape, bankLoaded));
-		result.add(itemRequirement("Dizana's quiver", quiver, bankLoaded));
-		result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
-		if (maxCape)
-		{
-			result.add("✓ Max cape / 2376 total atendido");
-		}
-		else
-		{
-			result.add("✕ Total level: " + totalLevel + "/2376 — equivalente à Max cape");
-		}
-		result.addAll(combatChecks(combatAchievementPoints, tiers,
-			grandmaster ? 6 : master ? 5 : elite ? 4 : hard ? 3 : medium ? 2 : easy ? 1 : 0));
-		result.add(RankEhb.overview(ehb));
-		return result;
-	}
-
-	/** The tier that is done and the next one, so that a green line is not read as all of them. */
-	static java.util.List<String> combatChecks(int points, CombatAchievementTiers tiers, int done)
-	{
-		java.util.List<String> result = new ArrayList<>();
-		String[] names = {"Easy", "Medium", "Hard", "Elite", "Master", "Grandmaster"};
-		int[] needed = {tiers.easy, tiers.medium, tiers.hard, tiers.elite, tiers.master, tiers.grandmaster};
-		if (done > 0) result.add("✓ CA " + names[done - 1] + " concluído");
-		if (points < 0)
-			result.add("! Combat Achievements ainda não carregado");
-		else if (done < names.length)
-		{
-			int left = needed[done] - points;
-			result.add("! CA " + names[done] + (left == 1 ? ": falta 1 pt" : ": faltam " + left + " pts"));
-		}
-		return result;
-	}
-
-	static java.util.List<String> requirementsForRank(String rank, int ehb, int totalLevel, int questPoints,
-		boolean questCape, boolean fireCape, boolean infernalCape, boolean quiver, boolean diaryCape,
-		boolean maxCape, boolean bankLoaded, int combatAchievementPoints, CombatAchievementTiers tiers, boolean easy,
-		boolean medium, boolean hard, boolean elite, boolean master, boolean grandmaster)
-	{
-		java.util.List<String> result = new ArrayList<>();
-		if (rank == null) return result;
-		int requiredEhb = RankEhb.required(rank);
-		if (requiredEhb > 0) result.add(RankEhb.requirement(ehb, requiredEhb));
-		switch (rank.toLowerCase(java.util.Locale.ROOT))
-		{
-			case "soldado":
-				result.add("! Promoção automática após 30 dias no clã");
-				break;
-			case "cabo":
-				result.add(pointsRequirement("Quest points", questPoints, 200, "abra o Character Summary"));
-				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				break;
-			case "aluno":
-				result.add(pointsRequirement("Quest points", questPoints, 250, "abra o Character Summary"));
-				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Easy", combatAchievementPoints, tiers.easy, easy));
-				break;
-			case "sargento":
-				result.add(pointsRequirement("Quest points", questPoints, 300, "abra o Character Summary"));
-				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Medium", combatAchievementPoints, tiers.medium, medium));
-				break;
-			case "cadete":
-				result.add(itemRequirement("Quest cape", questCape, bankLoaded));
-				result.add(itemRequirement("Fire cape", fireCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Hard", combatAchievementPoints, tiers.hard, hard));
-				break;
-			case "tenente":
-				result.add(itemRequirement("Quest cape", questCape, bankLoaded));
-				result.add(itemRequirement("Dizana's quiver ou Infernal cape", quiver || infernalCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Elite", combatAchievementPoints, tiers.elite, elite));
-				break;
-			case "capitão":
-				result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
-				result.add(itemRequirement("Dizana's quiver", quiver, bankLoaded));
-				result.add(itemRequirement("Infernal cape", infernalCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Master", combatAchievementPoints, tiers.master, master));
-				break;
-			case "major":
-				result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
-				result.add(itemRequirement("Dizana's quiver", quiver, bankLoaded));
-				result.add(itemRequirement("Infernal cape", infernalCape, bankLoaded));
-				result.add(pointsRequirement("Total level", totalLevel, 2300, "entre no jogo"));
-				result.add(caRequirement("Combat Achievements Master", combatAchievementPoints, tiers.master, master));
-				break;
-			case "coronel":
-				result.add(itemRequirement("Diary cape", diaryCape, bankLoaded));
-				result.add(itemRequirement("Max cape ou 2376 total", maxCape, bankLoaded));
-				result.add(caRequirement("Combat Achievements Grandmaster", combatAchievementPoints, tiers.grandmaster, grandmaster));
-				break;
-			default:
-				break;
-		}
-		return result;
-	}
-
-	private static String pointsRequirement(String label, int value, int required, String unknownInstruction)
-	{
-		if (value < 0) return "! " + label + ": não verificado — " + unknownInstruction;
-		return (value >= required ? "✓ " : "✕ ") + label + ": " + value + "/" + required;
-	}
-
-	private static String itemRequirement(String label, boolean detected, boolean bankLoaded)
-	{
-		if (detected) return "✓ " + label + " detectado";
-		return bankLoaded ? "✕ " + label + " não encontrado — coloque no inventário ou equipe se possuir"
-			: "! " + label + " ainda não verificado — abra o banco";
-	}
-
-	private static String caRequirement(String label, int points, int required, boolean completed)
-	{
-		if (completed) return "✓ " + label + (points >= 0 ? ": " + points + "/" + required : " detectado");
-		if (points < 0) return "! " + label + ": abra o menu Combat Achievements";
-		return "✕ " + label + ": " + points + "/" + required;
 	}
 
 	private int readCombatAchievementPoints()
@@ -3043,97 +2948,6 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		for (int id : ids) if (containsItemId(items, id)) return true;
 		return false;
-	}
-
-	private static String rankAdvice(String rank, int totalLevel, int questPoints, boolean questCape, boolean fireCape,
-		boolean infernalCape, boolean quiver, boolean diaryCape, boolean maxCape, boolean easy, boolean medium,
-		boolean hard, boolean elite, boolean master, boolean grandmaster)
-	{
-		if ("Coronel".equals(rank)) return "Rank máximo atingido, parabéns!";
-		if (!questCape && fireCape && (quiver || infernalCape) && elite)
-		{
-			return "Você pode solicitar seu novo rank via Discord no canal #ranks."
-				+ "<br>Próximo rank: Tenente<br>Requisitos faltantes: Quest cape";
-		}
-		String next;
-		List<String> missing = new ArrayList<>();
-		if ("Major".equals(rank))
-		{
-			next = "Coronel";
-			if (!diaryCape) missing.add("Diary cape");
-			if (!maxCape) missing.add("2376 total level");
-			if (!grandmaster) missing.add("Grandmaster CAs");
-		}
-		else if ("Capitão".equals(rank))
-		{
-			next = "Major";
-			if (totalLevel < 2300) missing.add("2300 total level");
-		}
-		else if ("Tenente".equals(rank))
-		{
-			next = "Capitão";
-			if (!quiver) missing.add("Dizana's quiver");
-			if (!infernalCape) missing.add("Infernal cape");
-			if (!diaryCape) missing.add("Diary cape");
-			if (!master) missing.add("Master CAs");
-		}
-		else if ("Cadete".equals(rank))
-		{
-			next = "Tenente";
-			if (!elite) missing.add("Elite CAs");
-			if (!quiver && !infernalCape) missing.add("Dizana's quiver ou Infernal cape");
-		}
-		else if ("Sargento".equals(rank))
-		{
-			next = "Cadete";
-			if (!questCape) missing.add("Quest cape");
-			if (!hard) missing.add("Hard CAs");
-		}
-		else if ("Aluno".equals(rank))
-		{
-			next = "Sargento";
-			if (questPoints < 300) missing.add("300 Quest points");
-			if (!medium) missing.add("Medium CAs");
-		}
-		else if ("Cabo".equals(rank))
-		{
-			next = "Aluno";
-			if (questPoints < 250) missing.add("250 Quest points");
-			if (!fireCape) missing.add("Fire cape");
-			if (!easy) missing.add("Easy CAs");
-		}
-		else
-		{
-			next = "Cabo";
-			if (questPoints < 200) missing.add("200 Quest points");
-			if (!fireCape) missing.add("Fire cape");
-		}
-		if (missing.isEmpty()) return "Você pode solicitar seu novo rank via Discord no canal #ranks.";
-		boolean eligible = rank.equals("Cabo") || rank.equals("Aluno") || rank.equals("Sargento")
-			|| rank.equals("Cadete") || rank.equals("Tenente") || rank.equals("Capitão") || rank.equals("Major");
-		String nextMessage = "Próximo rank: " + next + "<br>Requisitos faltantes: " + String.join(", ", missing);
-		return eligible ? "Você pode solicitar seu novo rank via Discord no canal #ranks.<br>" + nextMessage : nextMessage;
-	}
-
-	static String highestPossibleRank(int ehb, int totalLevel, int questPoints, boolean questCape, boolean fireCape,
-		boolean infernalCape, boolean quiver, boolean diaryCape, boolean maxCape, boolean easyCombatAchievements,
-		boolean mediumCombatAchievements, boolean hardCombatAchievements, boolean eliteCombatAchievements,
-		boolean masterCombatAchievements, boolean grandmasterCombatAchievements)
-	{
-		if (diaryCape && maxCape && grandmasterCombatAchievements) return "Coronel";
-		if (diaryCape && quiver && infernalCape && totalLevel >= 2300 && masterCombatAchievements
-			&& RankEhb.meets(ehb, "Major")) return "Major";
-		if (diaryCape && quiver && infernalCape && masterCombatAchievements
-			&& RankEhb.meets(ehb, "Capitão")) return "Capitão";
-		if (questCape && (quiver || infernalCape) && eliteCombatAchievements
-			&& RankEhb.meets(ehb, "Tenente")) return "Tenente";
-		if (questCape && fireCape && hardCombatAchievements) return "Cadete";
-		if (questPoints >= 300 && fireCape && mediumCombatAchievements) return "Sargento";
-		if (questPoints >= 250 && fireCape && easyCombatAchievements) return "Aluno";
-		if (questPoints >= 200 && fireCape) return "Cabo";
-		if (!fireCape) return "Fire cape pendente";
-		if (questPoints < 0) return "Quest points não sincronizados";
-		return "Quest points pendentes";
 	}
 
 	private void submitDropStats(Collection<ItemStack> items, String source, Long singleItemValueOverride,
@@ -3788,6 +3602,11 @@ public class ClanMessagesPlugin extends Plugin
 	@Subscribe
 	public void onGameTick(GameTick tick)
 	{
+		if (rankRefreshDue || clanRankWatch.changed(this::currentClanRankValue))
+		{
+			rankRefreshDue = false;
+			refreshRanksOnClientThread(false);
+		}
 		if (pendingClueReward || !pendingClueTier.isEmpty())
 		{
 			captureClueReward();
@@ -6197,6 +6016,8 @@ public class ClanMessagesPlugin extends Plugin
 			{
 				enteringGame = false;
 				session.login();
+				// The other world can be of another kind.
+				rankRefreshDue = true;
 			}
 			if (!isPolling()) configurePolling();
 			if (Boolean.getBoolean(LOW_VALUE_DROP_TEST_PROPERTY) && !lowValueTestNoticeShown)
@@ -6574,7 +6395,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			return;
 		}
 		String currentRank = panel.getCurrentRank();
-		if (currentRank.isEmpty() || currentRank.contains("não sincronizado") || currentRank.contains("em análise"))
+		if (currentRank.isEmpty())
 		{
 			if (panel != null) panel.setStatus("Sincronize o rank antes de solicitar");
 			return;
@@ -6683,10 +6504,19 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 					if (state != null && state.has("ehb") && !state.get("ehb").isJsonNull())
 						accountEhb = new RankEhb(accountKey, state.get("ehb").getAsDouble());
 					else lookUpEhb(playerName);
+					com.google.gson.JsonObject progress = state != null && state.has("progress") && state.get("progress").isJsonObject()
+						? state.getAsJsonObject("progress") : null;
+					boolean progressChanged = progress != null
+						&& !(progress.equals(siteProgress) && accountKey.equals(siteProgressAccount));
+					if (progress != null)
+					{
+						siteProgress = progress;
+						siteProgressAccount = accountKey;
+					}
 					rankRequestStatusKnown = true;
 					rankRequestPending = pending;
 					panel.setRankRequestState(pending, cooldown);
-					if (firstAnswer || RankEhb.hoursOf(accountEhb, accountKey) != previousEhb)
+					if (firstAnswer || progressChanged || RankEhb.hoursOf(accountEhb, accountKey) != previousEhb)
 						clientThread.invokeLater(() -> refreshRanksOnClientThread(false));
 				}
 			}

@@ -8,8 +8,12 @@ public class RankEhbTest
 	/** Everything a Major needs in the game, so only the EHB decides. */
 	private static String best(int ehb)
 	{
-		return ClanMessagesPlugin.highestPossibleRank(ehb, 2300, 300, true, true, true, true, true, false,
-			true, true, true, true, true, false);
+		RankRules rules = RankRulesTest.colonel();
+		rules.ehb = ehb;
+		rules.maxCape = rules.grandmaster = false;
+		rules.totalLevel = 2300;
+		rules.combatPoints = 2000;
+		return rules.best();
 	}
 
 	@Test
@@ -32,8 +36,9 @@ public class RankEhbTest
 	@Test
 	public void coronelAndLowerRanksDoNotAskForEhb()
 	{
-		assertEquals("Coronel", ClanMessagesPlugin.highestPossibleRank(0, 2376, 300, true, true, true, true, true,
-			true, true, true, true, true, true, true));
+		RankRules rules = RankRulesTest.colonel();
+		rules.ehb = 0;
+		assertEquals("Coronel", rules.best());
 		assertEquals(0, RankEhb.required("Coronel"));
 		assertEquals(0, RankEhb.required("Cadete"));
 		assertEquals(0, RankEhb.required(null));
@@ -46,18 +51,6 @@ public class RankEhbTest
 		assertEquals(399, RankEhb.hoursOf(value, "milico"));
 		assertEquals(-1, RankEhb.hoursOf(value, "riven"));
 		assertEquals(-1, RankEhb.hoursOf(null, "milico"));
-	}
-
-	@Test
-	public void showsTheTierThatIsDoneAndTheNextOne()
-	{
-		CombatAchievementTiers tiers = CombatAchievementTiers.read(varbit -> 0);
-		assertEquals(java.util.Arrays.asList("✓ CA Master concluído", "! CA Grandmaster: faltam 252 pts"),
-			ClanMessagesPlugin.combatChecks(2445, tiers, 5));
-		assertEquals(java.util.Arrays.asList("! CA Easy: falta 1 pt"), ClanMessagesPlugin.combatChecks(40, tiers, 0));
-		assertEquals(java.util.Arrays.asList("✓ CA Grandmaster concluído"), ClanMessagesPlugin.combatChecks(2697, tiers, 6));
-		assertEquals(java.util.Arrays.asList("! Combat Achievements ainda não carregado"),
-			ClanMessagesPlugin.combatChecks(-1, tiers, 0));
 	}
 
 	@Test

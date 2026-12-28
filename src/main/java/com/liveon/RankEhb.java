@@ -41,12 +41,6 @@ final class RankEhb
 		return 0;
 	}
 
-	/** Unknown hours never take a rank away: the staff still reviews the request. */
-	static boolean meets(int hours, String rank)
-	{
-		return hours < 0 || hours >= required(rank);
-	}
-
 	static String requirement(int hours, int required)
 	{
 		if (hours < 0) return "! EHB: não verificado — buscando no Wise Old Man";

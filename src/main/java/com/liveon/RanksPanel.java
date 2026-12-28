@@ -1,575 +1,601 @@
 package com.liveon;
 
+import java.awt.BasicStroke;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Cursor;
 import java.awt.Dimension;
-import java.awt.Font;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.GridLayout;
-import java.util.Arrays;
+import java.awt.Insets;
+import java.awt.Point;
+import java.awt.RenderingHints;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
-import javax.swing.JButton;
 import javax.swing.Icon;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.SwingConstants;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 
+/** The player's rank, what can be asked for now and what is missing for the next one. */
 final class RanksPanel extends JPanel
 {
-	private static final int PANEL_WIDTH = 225;
-	private static final int BODY_TEXT_WIDTH = 172;
-	// Noticeably narrower than the card's real content width: the wrapped text's last line
-	// otherwise lands right at the css width's boundary, and rendering it can clip a character
-	// past the card border.
-	private static final int NOTICE_TEXT_WIDTH = 130;
-	private static final int ICON_TEXT_WIDTH = 132;
-	private static final int REQUIREMENT_TEXT_WIDTH = 158;
-	private static final int NEXT_REQUIREMENT_TEXT_WIDTH = 148;
-	private static final int REQUIREMENT_NOTICE_TEXT_WIDTH = 174;
-	private static final int REQUIREMENT_NOTICE_WIDTH = PANEL_WIDTH - 30;
-	private static final Font COMPACT_DETAIL_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
-	private static final Font COMPACT_DETAIL_TITLE_FONT = COMPACT_DETAIL_FONT.deriveFont(Font.BOLD);
-	private static final Font RANK_NAME_FONT = new Font(Font.SANS_SERIF, Font.BOLD, 12);
-	private static final int RANK_ICON_SIZE = 13;
-	private static final Color ORANGE = LiveOnTheme.ACTION;
-	private static final String REQUEST_PENDING_TEXT = "Aguardando aprovação";
-	private static final String REQUEST_PENDING_STATUS = "Solicitação enviada para a staff.";
-	private static final List<String> PROGRESSION = Arrays.asList(
-		"recruta", "soldado", "cabo", "aluno", "sargento", "cadete",
-		"tenente", "capitão", "major", "coronel");
+	private static final int TEXT_WIDTH = 185;
+	private static final int ICON_SIZE = 15;
 
-	private final JLabel playerName = new JLabel("Jogador");
-	private final JLabel actualRank = new JLabel("Rank atual • carregando…");
-	private final JLabel actualRankIcon = new JLabel(new RankIcon(Color.GRAY));
-	private final JLabel availableTitle = new JLabel("Rank disponível");
-	private final JLabel availableRank = new JLabel("Ainda não verificado");
-	private final JLabel availableRankIcon = new JLabel(new RankIcon(Color.GRAY));
-	private final JPanel availableCard = new JPanel(new BorderLayout());
-	private final JLabel nextRank = new JLabel("Aguardando verificação");
-	private final JLabel nextRankIcon = new JLabel(new RankIcon(Color.GRAY));
-	private final JLabel nextMissing = new JLabel(" ");
-	private final JPanel nextCard = new JPanel(new BorderLayout());
-	private final JLabel specialTitle = new JLabel("Cargo especial");
-	private final JLabel specialNotice = new JLabel(wrapped("", BODY_TEXT_WIDTH));
-	private final JPanel specialCard = new JPanel(new BorderLayout());
-	private final JLabel bankNoticeTop = new JLabel("Abra o banco uma vez!", SwingConstants.CENTER);
-	private final JLabel requirementsTitle = new JLabel("Requisitos");
-	private final JLabel helper = new JLabel(wrapped("Equipe os itens exigidos e abra os menus necessários antes de verificar.", BODY_TEXT_WIDTH));
-	private final JPanel detected = new JPanel();
-	private final JPanel requirementsCard = new JPanel(new BorderLayout());
-	private final JPanel header = new JPanel();
-	private final JLabel status = new JLabel(" ", SwingConstants.CENTER);
-	private final JButton verify;
-	private final JButton requestRank;
-	private String requestCandidate = "";
+	private final Runnable refreshAction;
+	private final Runnable requestAction;
+	private final JPanel content = new JPanel();
+	private final JPanel status = column();
+	private final Map<String, JLabel> rowNames = new HashMap<>();
+	private RankView view;
+	private String shown = "";
+	private String candidate = "";
 	private boolean requestPending;
-	private int requestCooldownSeconds;
+	private int cooldownSeconds;
+	private boolean allRanksOpen;
+	private String openRank = "";
 
-	RanksPanel(Runnable refreshAction, Runnable resetAction, Runnable requestRankAction)
+	RanksPanel(Runnable refreshAction, Runnable requestAction)
 	{
-		setLayout(new BorderLayout(5, 5));
+		this.refreshAction = refreshAction;
+		this.requestAction = requestAction;
+		setLayout(new BorderLayout());
 		setBorder(BorderFactory.createEmptyBorder(4, 6, 4, 6));
-		verify = new JButton("Verificar");
-		verify.setToolTipText("Atualizar itens, pontos e requisitos do rank");
-		verify.setBackground(ORANGE);
-		verify.setForeground(Color.WHITE);
-		verify.addActionListener(event -> refreshAction.run());
-		requestRank = new JButton("Solicitar novo rank");
-		requestRank.setBackground(ORANGE);
-		requestRank.setForeground(Color.WHITE);
-		requestRank.setEnabled(false);
-		requestRank.setVisible(false);
-		requestRank.setAlignmentX(Component.LEFT_ALIGNMENT);
-		requestRank.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
-		requestRank.addActionListener(event -> requestRankAction.run());
-
-		playerName.setFont(playerName.getFont().deriveFont(Font.BOLD, 15f));
-		actualRank.setForeground(LiveOnTheme.TEXT_MUTED);
-		JPanel identityText = new JPanel(new GridLayout(0, 1, 1, 1));
-		identityText.setOpaque(false);
-		identityText.add(playerName);
-		identityText.add(actualRank);
-		JPanel identity = new JPanel(new BorderLayout(8, 0));
-		identity.setBorder(BorderFactory.createEmptyBorder(4, 7, 6, 7));
-		identity.add(actualRankIcon, BorderLayout.WEST);
-		identity.add(identityText, BorderLayout.CENTER);
-
-		availableTitle.setFont(availableTitle.getFont().deriveFont(Font.BOLD));
-		availableRank.setFont(RANK_NAME_FONT);
-		JPanel availableHeader = new JPanel(new BorderLayout());
-		availableHeader.setBorder(BorderFactory.createEmptyBorder(3, 6, 3, 6));
-		availableHeader.add(availableTitle, BorderLayout.CENTER);
-		JPanel availableBody = new JPanel(new BorderLayout(7, 0));
-		availableBody.setBorder(BorderFactory.createEmptyBorder(5, 8, 5, 8));
-		availableBody.add(availableRankIcon, BorderLayout.WEST);
-		availableBody.add(availableRank, BorderLayout.CENTER);
-		availableCard.setBorder(BorderFactory.createLineBorder(LiveOnTheme.CARD_EDGE));
-		availableCard.add(availableHeader, BorderLayout.NORTH);
-		availableCard.add(availableBody, BorderLayout.CENTER);
-
-		header.setLayout(new BoxLayout(header, BoxLayout.Y_AXIS));
-		identity.setAlignmentX(Component.LEFT_ALIGNMENT);
-		availableCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-		identity.setMaximumSize(new Dimension(Integer.MAX_VALUE, 54));
-		availableCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 76));
-		header.add(identity);
-		header.add(Box.createVerticalStrut(3));
-		JButton reset = new JButton("Resetar");
-		reset.addActionListener(event -> resetAction.run());
-		JPanel verifyRow = new JPanel(new GridLayout(1, 2, 3, 0));
-		verifyRow.setAlignmentX(Component.LEFT_ALIGNMENT);
-		verifyRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
-		verifyRow.add(verify);
-		verifyRow.add(reset);
-		header.add(verifyRow);
-		header.add(Box.createVerticalStrut(3));
-		bankNoticeTop.setForeground(LiveOnTheme.GREEN);
-		bankNoticeTop.setFont(bankNoticeTop.getFont().deriveFont(Font.BOLD));
-		bankNoticeTop.setBorder(BorderFactory.createCompoundBorder(
-			BorderFactory.createLineBorder(LiveOnTheme.GREEN),
-			BorderFactory.createEmptyBorder(4, 6, 4, 6)));
-		bankNoticeTop.setAlignmentX(Component.LEFT_ALIGNMENT);
-		bankNoticeTop.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
-		bankNoticeTop.setVisible(false);
-		header.add(bankNoticeTop);
-		header.add(Box.createVerticalStrut(3));
-		specialTitle.setFont(specialTitle.getFont().deriveFont(Font.BOLD));
-		specialNotice.setForeground(LiveOnTheme.TEXT_MUTED);
-		JPanel specialBody = new JPanel();
-		specialBody.setOpaque(false);
-		specialBody.setLayout(new BoxLayout(specialBody, BoxLayout.Y_AXIS));
-		specialBody.setBorder(BorderFactory.createEmptyBorder(5, 8, 6, 8));
-		specialBody.add(specialTitle);
-		specialBody.add(Box.createVerticalStrut(4));
-		specialBody.add(specialNotice);
-		specialCard.setBorder(BorderFactory.createLineBorder(new Color(86, 70, 38)));
-		specialCard.add(specialBody, BorderLayout.CENTER);
-		specialCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-		specialCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, 132));
-		specialCard.setVisible(false);
-		header.add(specialCard);
-		header.add(availableCard);
-		header.add(Box.createVerticalStrut(3));
-		header.add(requestRank);
-		header.add(Box.createVerticalStrut(4));
-
-		JLabel nextTitle = new JLabel("Próximo objetivo");
-		nextTitle.setForeground(LiveOnTheme.TEXT_MUTED);
-		nextRank.setFont(RANK_NAME_FONT);
-		nextMissing.setForeground(LiveOnTheme.TEXT_MUTED);
-		JPanel nextBody = new JPanel();
-		nextBody.setOpaque(false);
-		nextBody.setLayout(new BoxLayout(nextBody, BoxLayout.Y_AXIS));
-		nextBody.setBorder(BorderFactory.createEmptyBorder(4, 7, 5, 7));
-		nextBody.add(nextTitle);
-		nextBody.add(Box.createVerticalStrut(2));
-		JPanel nextValue = new JPanel(new BorderLayout(7, 0));
-		nextValue.setOpaque(false);
-		nextValue.setAlignmentX(Component.LEFT_ALIGNMENT);
-		nextValue.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
-		nextValue.add(nextRankIcon, BorderLayout.WEST);
-		nextValue.add(nextRank, BorderLayout.CENTER);
-		nextBody.add(nextValue);
-		nextBody.add(Box.createVerticalStrut(3));
-		nextMissing.setAlignmentX(Component.LEFT_ALIGNMENT);
-		nextMissing.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-		nextBody.add(nextMissing);
-		nextCard.setBorder(BorderFactory.createLineBorder(LiveOnTheme.DIVIDER));
-		nextCard.add(nextBody, BorderLayout.CENTER);
-		nextCard.setAlignmentX(Component.LEFT_ALIGNMENT);
-		nextCard.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
-		header.add(nextCard);
-
-		detected.setLayout(new BoxLayout(detected, BoxLayout.Y_AXIS));
-		detected.setBorder(BorderFactory.createEmptyBorder(3, 4, 3, 4));
-		JPanel requirementsHeader = new JPanel(new BorderLayout());
-		requirementsTitle.setFont(requirementsTitle.getFont().deriveFont(Font.BOLD));
-		requirementsHeader.setBorder(BorderFactory.createEmptyBorder(4, 6, 3, 6));
-		requirementsHeader.add(requirementsTitle, BorderLayout.NORTH);
-		helper.setForeground(LiveOnTheme.TEXT_MUTED);
-		requirementsHeader.add(helper, BorderLayout.SOUTH);
-		requirementsCard.setBorder(BorderFactory.createLineBorder(LiveOnTheme.CARD_EDGE));
-		requirementsCard.add(requirementsHeader, BorderLayout.NORTH);
-		requirementsCard.add(detected, BorderLayout.CENTER);
-
-		add(header, BorderLayout.NORTH);
-		JPanel body = new JPanel(new BorderLayout(0, 5));
-		body.add(requirementsCard, BorderLayout.NORTH);
-		add(body, BorderLayout.CENTER);
-		add(status, BorderLayout.SOUTH);
+		content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+		add(content, BorderLayout.NORTH);
+		render();
 	}
 
-	void update(String accountName, String clanRankName, String evaluatedRank, String nextRank,
-		List<String> checks, String advice)
-	{
-		update(accountName, clanRankName, null, evaluatedRank, null, nextRank, null, checks, checks, advice);
-	}
-
-	void update(String accountName, String clanRankName, Icon clanRankIcon, String evaluatedRank, String nextRank,
-		List<String> checks, String advice)
-	{
-		update(accountName, clanRankName, clanRankIcon, evaluatedRank, null, nextRank, null, checks, checks, advice);
-	}
-
-	void update(String accountName, String clanRankName, Icon clanRankIcon,
-		String evaluatedRank, Icon evaluatedRankIcon, String nextRankName, Icon nextRankSuppliedIcon,
-		List<String> nextChecks, List<String> overviewChecks, String advice)
+	void update(RankView next)
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			playerName.setText(accountName == null || accountName.trim().isEmpty() ? "Jogador" : accountName);
-			String safeClanRank = clanRankName == null || clanRankName.trim().isEmpty() ? "Não identificado" : clanRankName;
-			actualRank.setText("Rank atual • " + displayedClanRank(safeClanRank));
-			actualRankIcon.setIcon(compactRankIcon(clanRankIcon != null ? clanRankIcon : rankIconFor(safeClanRank)));
-			availableTitle.setFont(availableTitle.getFont().deriveFont(Font.BOLD, 13f));
-			availableRank.setFont(RANK_NAME_FONT);
-
-			boolean synchronizedData = isEligibleRank(evaluatedRank) || (evaluatedRank != null && !evaluatedRank.contains("não sincronizado"));
-			boolean unknownRank = normalize(safeClanRank).contains("não identificado") || normalize(safeClanRank).contains("carregando");
-			boolean maximumRank = isMaximumRank(safeClanRank);
-			boolean specialRank = synchronizedData && !maximumRank && !isNormalRank(safeClanRank);
-			boolean noticeOnly = specialRank || maximumRank;
-			int currentIndex = progressionIndex(safeClanRank);
-			int eligibleIndex = progressionIndex(evaluatedRank);
-			specialCard.setVisible(noticeOnly);
-			availableCard.setVisible(!noticeOnly);
-			nextCard.setVisible(!noticeOnly);
-			requirementsCard.setVisible(!noticeOnly);
-			availableRankIcon.setVisible(true);
-			requestCandidate = "";
-			String requestTarget = "";
-
-			if (!synchronizedData)
-			{
-				availableTitle.setText("Melhor rank disponível");
-				setWrappedText(availableRank, "Ainda não verificado");
-				availableRankIcon.setIcon(new RankIcon(Color.GRAY));
-				nextRankIcon.setIcon(new RankIcon(Color.GRAY));
-				requirementsTitle.setText("Como começar");
-				helper.setText(wrapped("Clique em Verificar. Se algum item não for detectado, abra o banco ou equipe-o e verifique novamente.", REQUIREMENT_TEXT_WIDTH));
-				setWrappedText(nextRank, "Aguardando verificação");
-				nextMissing.setText(" ");
-			}
-			else if (unknownRank)
-			{
-				availableTitle.setText("Rank atual indisponível");
-				setWrappedText(availableRank, "Aguarde o Clan Chat carregar");
-				availableRankIcon.setIcon(new RankIcon(Color.GRAY));
-				nextRankIcon.setIcon(new RankIcon(Color.GRAY));
-				requirementsTitle.setText("Informação");
-				helper.setText(wrapped("A solicitação será liberada quando o cargo atual for confirmado pelo Clan Chat.", REQUIREMENT_TEXT_WIDTH));
-				setWrappedText(nextRank, "Aguardando Clan Chat");
-				nextMissing.setText(" ");
-			}
-			else if (maximumRank)
-			{
-				specialTitle.setText("Rank máximo atingido");
-				specialNotice.setText(wrapped("Parabéns! Você chegou ao rank máximo do clã. Não há novos ranks para solicitar.", BODY_TEXT_WIDTH));
-			}
-			else if (specialRank)
-			{
-				specialTitle.setText("Cargo especial");
-				specialNotice.setText(wrapped("Você está com um cargo especial no momento, então a troca de rank não pode ser feita por aqui. Se quiser mudar, é só pedir para a staff pelo Discord.", BODY_TEXT_WIDTH));
-			}
-			else if (eligibleIndex > currentIndex)
-			{
-				requestCandidate = evaluatedRank;
-				requestTarget = evaluatedRank;
-				availableTitle.setText("Melhor rank disponível");
-				setWrappedText(availableRank, evaluatedRank);
-				availableRankIcon.setIcon(compactRankIcon(evaluatedRankIcon != null ? evaluatedRankIcon : rankIconFor(evaluatedRank)));
-				requirementsTitle.setText("Dados verificados");
-				helper.setText(wrapped("Confira abaixo os dados usados para calcular seu rank.", REQUIREMENT_TEXT_WIDTH));
-				setWrappedText(nextRank, nextRankName);
-				nextRankIcon.setIcon(compactRankIcon(nextRankSuppliedIcon != null ? nextRankSuppliedIcon : rankIconFor(nextRankName)));
-				nextMissing.setText(missingSummary(nextChecks));
-			}
-			else if (currentIndex == 0 && eligibleIndex < 2)
-			{
-				availableTitle.setText("Melhor rank disponível");
-				setWrappedText(availableRank, "Soldado • promoção automática");
-				availableRankIcon.setIcon(compactRankIcon(nextRankSuppliedIcon != null ? nextRankSuppliedIcon : rankIconFor("Soldado")));
-				nextRankIcon.setIcon(compactRankIcon(nextRankSuppliedIcon != null ? nextRankSuppliedIcon : rankIconFor("Soldado")));
-				requirementsTitle.setText("Promoção automática");
-				helper.setText(wrapped("Soldado é concedido após 30 dias no clã. Não é necessário solicitar.", REQUIREMENT_TEXT_WIDTH));
-				setWrappedText(nextRank, "Soldado • promoção automática");
-				nextMissing.setText(wrapped("Concedido após 30 dias no clã.", REQUIREMENT_TEXT_WIDTH));
-			}
-			else if (currentIndex >= progressionIndex("Coronel"))
-			{
-				availableTitle.setText("Próximo cargo");
-				setWrappedText(availableRank, "General • somente via Discord");
-				Icon generalIcon = nextRankSuppliedIcon != null ? nextRankSuppliedIcon : rankIconFor("General");
-				availableRankIcon.setIcon(compactRankIcon(generalIcon));
-				nextRankIcon.setIcon(compactRankIcon(generalIcon));
-				requirementsTitle.setText("Progressão concluída");
-				helper.setText(wrapped("General é solicitado diretamente à staff pelo Discord.", REQUIREMENT_TEXT_WIDTH));
-				setWrappedText(nextRank, "General • somente via Discord");
-				nextMissing.setText(" ");
-			}
-			else
-			{
-				String target = nextRankName == null || nextRankName.trim().isEmpty()
-					? nextProgressionRank(safeClanRank) : nextRankName;
-				availableTitle.setText("Nenhum rank novo disponível");
-				availableTitle.setFont(COMPACT_DETAIL_TITLE_FONT);
-				availableRank.setFont(COMPACT_DETAIL_FONT);
-				setWrappedText(availableRank, "Conclua as pendências abaixo e verifique novamente.", NOTICE_TEXT_WIDTH);
-				availableRankIcon.setIcon(new RankIcon(Color.GRAY));
-				availableRankIcon.setVisible(false);
-				requirementsTitle.setText("Dados verificados");
-				helper.setText(wrapped("Confira o que foi detectado. Se algo estiver pendente, abra o banco ou equipe o item e verifique novamente.", REQUIREMENT_TEXT_WIDTH));
-				setWrappedText(nextRank, target == null ? "Próximo rank" : target);
-				nextRankIcon.setIcon(compactRankIcon(nextRankSuppliedIcon != null ? nextRankSuppliedIcon : rankIconFor(target)));
-				nextMissing.setText(missingSummary(nextChecks));
-			}
-
-			boolean bankNotLoaded = overviewChecks.stream()
-				.anyMatch(check -> normalize(check).startsWith("! abra o banco"));
-			bankNoticeTop.setVisible(bankNotLoaded);
-
-			detected.removeAll();
-			for (int index = 0; index < overviewChecks.size(); index++)
-			{
-				detected.add(line(overviewChecks.get(index)));
-				if (index + 1 < overviewChecks.size()) detected.add(Box.createVerticalStrut(3));
-			}
-			detected.revalidate();
-			detected.repaint();
-			boolean canRequest = !requestCandidate.isEmpty();
-			boolean automaticSoldier = currentIndex == 0 && eligibleIndex < 2;
-			boolean showRequest = synchronizedData && !unknownRank && !noticeOnly
-				&& currentIndex >= 0 && currentIndex < progressionIndex("Coronel") && !automaticSoldier
-				&& !requestTarget.isEmpty();
-			requestRank.setVisible(showRequest);
-			if (requestPending && showRequest)
-			{
-				requestRank.setEnabled(false);
-				requestRank.setText(REQUEST_PENDING_TEXT);
-				requestRank.setToolTipText("Aguarde a análise da staff");
-				status.setText(REQUEST_PENDING_STATUS);
-			}
-			else if (requestCooldownSeconds > 0 && showRequest)
-			{
-				requestRank.setEnabled(false);
-				requestRank.setText("Aguarde " + cooldownLabel(requestCooldownSeconds));
-				requestRank.setToolTipText("Uma solicitação foi resolvida recentemente");
-			}
-			else
-			{
-				requestRank.setEnabled(canRequest);
-				requestRank.setText("Solicitar " + (canRequest ? requestCandidate : requestTarget));
-				requestRank.setToolTipText(canRequest ? "Enviar solicitação para a staff"
-					: "Complete ou verifique os requisitos destacados antes de solicitar");
-			}
-			verify.setBackground(canRequest ? LiveOnTheme.DIVIDER : ORANGE);
+			view = next;
+			render();
 		});
 	}
 
-	void clearDetails()
+	void setRankRequestState(boolean pending, int seconds)
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			detected.removeAll();
-			detected.revalidate();
-			detected.repaint();
+			requestPending = pending;
+			cooldownSeconds = Math.max(0, seconds);
+			render();
 		});
 	}
 
-	void reset()
+	void setStatus(String text)
 	{
-		SwingUtilities.invokeLater(() ->
-		{
-			requestCandidate = "";
-			specialCard.setVisible(false);
-			availableCard.setVisible(true);
-			nextCard.setVisible(true);
-			requirementsCard.setVisible(true);
-			availableTitle.setText("Melhor rank disponível");
-			setWrappedText(availableRank, "Ainda não verificado");
-			availableRankIcon.setIcon(new RankIcon(Color.GRAY));
-			availableRankIcon.setVisible(true);
-			nextRankIcon.setIcon(new RankIcon(Color.GRAY));
-			requirementsTitle.setText("Como começar");
-			helper.setText(wrapped("Clique em Verificar. Se algum item não for detectado, abra o banco ou equipe-o e verifique novamente.", REQUIREMENT_TEXT_WIDTH));
-			setWrappedText(nextRank, "Aguardando verificação");
-			nextMissing.setText(" ");
-			detected.removeAll();
-			requestRank.setVisible(false);
-			requestRank.setEnabled(false);
-			verify.setBackground(ORANGE);
-			status.setText(" ");
-			detected.revalidate();
-			detected.repaint();
-		});
+		SwingUtilities.invokeLater(() -> showStatus(text, LiveOnTheme.TEXT_MUTED));
 	}
 
-	private static int progressionIndex(String rankName)
+	void setStatusSuccess(String text)
 	{
-		String normalized = normalize(rankName);
-		if (normalized.equals("helper") || normalized.equals("membro") || normalized.equals("member")) return 0;
-		if (normalized.equals("recruit") || normalized.equals("soldier") || normalized.equals("private")) return 1;
-		if (normalized.equals("corporal")) return 2;
-		if (normalized.equals("novice")) return 3;
-		if (normalized.equals("sergeant")) return 4;
-		if (normalized.equals("cadet")) return 5;
-		if (normalized.equals("lieutenant")) return 6;
-		if (normalized.equals("captain")) return 7;
-		if (normalized.equals("general")) return 8;
-		if (normalized.equals("colonel")) return 9;
-		if (normalized.equals("brigadier")) return 10;
-		for (int index = 0; index < PROGRESSION.size(); index++)
+		SwingUtilities.invokeLater(() -> showStatus(text, LiveOnTheme.GREEN));
+	}
+
+	private void showStatus(String text, Color color)
+	{
+		status.removeAll();
+		if (text != null && !text.trim().isEmpty()) AgendaSection.line(status, text, false, color, TEXT_WIDTH);
+		status.revalidate();
+		status.repaint();
+	}
+
+	/** The rank that the button asks for, or empty. */
+	String getCurrentRank()
+	{
+		return candidate;
+	}
+
+	private void render()
+	{
+		String signature = signature();
+		if (signature.equals(shown)) return;
+		shown = signature;
+		candidate = "";
+		content.removeAll();
+		rowNames.clear();
+		if (view == null)
 		{
-			if (normalized.equals(PROGRESSION.get(index)) || normalized.contains(PROGRESSION.get(index))) return index;
+			JPanel card = column();
+			AgendaSection.line(card, "Entre em um mundo normal para ver seu rank.", false, LiveOnTheme.TEXT_MUTED, TEXT_WIDTH);
+			finish(card);
 		}
-		return -1;
+		else
+		{
+			identity();
+			numbers();
+			body();
+		}
+		status.setAlignmentX(LEFT_ALIGNMENT);
+		content.add(status);
+		content.revalidate();
+		content.repaint();
 	}
 
-	private static String displayedClanRank(String rankName)
+	/** Items and levels change all the time while playing: only a real difference draws again. */
+	private String signature()
 	{
-		switch (normalize(rankName))
+		if (view == null) return "none";
+		StringBuilder text = new StringBuilder().append(view.account).append('|').append(view.clanRank).append('|')
+			.append(view.clanIcon != null).append(view.bestIcon != null).append(view.nextIcon != null).append('|')
+			.append(requestPending).append(cooldownSeconds).append('|').append(allRanksOpen).append(openRank).append('|')
+			.append(view.best).append('|').append(view.rules.bankKnown).append('|')
+			.append(view.rules.ehb).append('|').append(view.rules.combatPoints).append('|').append(view.rules.totalLevel)
+			.append('|').append(view.rules.logged).append('/').append(view.rules.logSlots);
+		for (String rank : RankRules.RANKS)
+			for (RankRules.Requirement requirement : view.rules.requirements(rank))
+				text.append('|').append(requirement.state).append(requirement.value);
+		return text.toString();
+	}
+
+	private void body()
+	{
+		int current = RankRules.index(view.clanRank);
+		String name = view.clanRank.toLowerCase(Locale.ROOT);
+		if (name.contains("não identificado"))
 		{
-			case "helper": return "Recruta";
-			case "recruit": return "Soldado";
-			case "corporal": return "Cabo";
-			case "novice": return "Aluno";
-			case "sergeant": return "Sargento";
-			case "cadet": return "Cadete";
-			case "lieutenant": return "Tenente";
-			case "captain": return "Capitão";
-			case "general": return "General";
-			case "colonel": return "Coronel";
-			case "brigadier": return "General";
+			notice("Rank não encontrado", "Confira no jogo se este personagem está no clã.");
+			return;
+		}
+		if (name.isEmpty() || name.contains("carregando"))
+		{
+			notice("Esperando o Clan Chat", "Seu rank aparece assim que o jogo carregar o clã.");
+			return;
+		}
+		if (current == RankRules.GENERAL)
+		{
+			notice("Rank máximo", "Parabéns! Você chegou ao topo do clã.");
+			return;
+		}
+		if (current < 0)
+		{
+			notice("Cargo especial", "Para mudar de rank, fale com a staff pelo Discord.");
+			if (view.rules.bankKnown) allRanks(current);
+			return;
+		}
+		boolean available = RankRules.index(view.best) > current;
+		if (!view.rules.bankKnown) bankCard();
+		if (available) availableCard();
+		if (view.rules.bankKnown && !view.next.isEmpty()) nextCard(available, current);
+		allRanks(current);
+	}
+
+	private void identity()
+	{
+		JPanel names = column();
+		AgendaSection.line(names, view.account.isEmpty() ? "Jogador" : view.account, true, LiveOnTheme.TEXT, TEXT_WIDTH - 45);
+		AgendaSection.line(names, displayedRank(view.clanRank), false, LiveOnTheme.TEXT_MUTED, TEXT_WIDTH - 45);
+		JButton refresh = new JButton(new RefreshIcon());
+		refresh.setToolTipText("Atualizar agora");
+		refresh.setMargin(new Insets(2, 4, 2, 4));
+		refresh.setFocusable(false);
+		refresh.addActionListener(event ->
+		{
+			showStatus("Atualizado.", LiveOnTheme.TEXT_MUTED);
+			Component shownNow = status.getComponent(0);
+			Timer clear = new Timer(3000, done ->
+			{
+				// Another message may have taken its place.
+				if (status.getComponentCount() > 0 && status.getComponent(0) == shownNow) showStatus("", LiveOnTheme.TEXT_MUTED);
+			});
+			clear.setRepeats(false);
+			clear.start();
+			refreshAction.run();
+		});
+		JPanel corner = new JPanel(new BorderLayout());
+		corner.setOpaque(false);
+		corner.add(refresh, BorderLayout.NORTH);
+		JPanel row = new JPanel(new BorderLayout(8, 0));
+		row.setOpaque(false);
+		row.setBorder(BorderFactory.createEmptyBorder(3, 4, 7, 0));
+		row.add(new JLabel(icon(view.clanIcon, view.clanRank)), BorderLayout.WEST);
+		row.add(names, BorderLayout.CENTER);
+		row.add(corner, BorderLayout.EAST);
+		content.add(fixed(row));
+	}
+
+	/** The numbers that the ranks are made of, also when the next rank does not ask for them. */
+	private void numbers()
+	{
+		RankRules rules = view.rules;
+		JPanel grid = new JPanel(new GridLayout(2, 2, 8, 5));
+		grid.add(number("EHB", rules.ehb, "", "buscando"));
+		grid.add(number("Pontos de CA", rules.combatPoints, "", "carregando"));
+		grid.add(number("Total level", rules.totalLevel > 0 ? rules.totalLevel : -1, "", "carregando"));
+		grid.add(number("Collection Log", rules.logSlots > 0 ? rules.logged : -1, "/" + rules.logSlots, "abra o log"));
+		finish(grid);
+	}
+
+	private static JPanel number(String name, int value, String suffix, String unknown)
+	{
+		JPanel cell = column();
+		cell.add(text(name, LiveOnTheme.TEXT_MUTED));
+		cell.add(value < 0 ? text(unknown, LiveOnTheme.TEXT_FAINT) : text(value + suffix, LiveOnTheme.TEXT));
+		return cell;
+	}
+
+	private void notice(String title, String text)
+	{
+		JPanel card = column();
+		AgendaSection.line(card, title, true, LiveOnTheme.TEXT, TEXT_WIDTH);
+		AgendaSection.line(card, text, false, LiveOnTheme.TEXT_MUTED, TEXT_WIDTH);
+		finish(card);
+	}
+
+	private void bankCard()
+	{
+		JPanel card = column();
+		AgendaSection.line(card, "Abra seu banco uma vez", true, LiveOnTheme.GOLD, TEXT_WIDTH);
+		AgendaSection.line(card, "É só isso. O plugin confere seus itens sozinho.", false, LiveOnTheme.TEXT_MUTED, TEXT_WIDTH);
+		finish(card);
+	}
+
+	private void availableCard()
+	{
+		candidate = view.best;
+		JPanel card = column();
+		AgendaSection.line(card, requestPending ? "Pedido enviado para a staff" : "Você já pode pedir", false, LiveOnTheme.GREEN, TEXT_WIDTH);
+		card.add(fixed(rankTitle(view.best, view.bestIcon, null)));
+		JButton request = new JButton(requestPending ? "Aguardando aprovação"
+			: cooldownSeconds > 0 ? "Aguarde " + Math.max(1, (cooldownSeconds + 59) / 60) + " min" : "Solicitar " + view.best);
+		request.setEnabled(!requestPending && cooldownSeconds == 0);
+		request.setToolTipText(requestPending ? "A staff ainda vai analisar"
+			: cooldownSeconds > 0 ? "Um pedido seu foi resolvido há pouco" : "Enviar o pedido para a staff");
+		if (request.isEnabled())
+		{
+			request.setBackground(LiveOnTheme.ACTION);
+			request.setForeground(Color.WHITE);
+		}
+		request.setFocusable(false);
+		request.addActionListener(event -> requestAction.run());
+		JPanel holder = new JPanel(new BorderLayout());
+		holder.setOpaque(false);
+		holder.setBorder(BorderFactory.createEmptyBorder(4, 0, 2, 0));
+		holder.add(request, BorderLayout.CENTER);
+		card.add(fixed(holder));
+		finish(card);
+	}
+
+	private void nextCard(boolean available, int current)
+	{
+		List<RankRules.Requirement> requirements = view.rules.requirements(view.next);
+		int[] progress = RankRules.progress(requirements);
+		JPanel card = column();
+		AgendaSection.line(card, "Próximo rank", false, LiveOnTheme.TEXT_MUTED, TEXT_WIDTH);
+		card.add(fixed(rankTitle(view.next, view.nextIcon, progress[0] + " de " + progress[1])));
+		card.add(new Bar(progress[0], progress[1], LiveOnTheme.GREEN));
+		requirements(card, requirements, TEXT_WIDTH);
+		if (current == 0 && !available)
+			AgendaSection.line(card, "O rank Soldado vem sozinho após 30 dias no clã.", false, LiveOnTheme.TEXT_FAINT, TEXT_WIDTH);
+		finish(card);
+	}
+
+	private void allRanks(int current)
+	{
+		JPanel card = column();
+		card.add(fixed(clickable("", "Todos os ranks", allRanksOpen ? "-" : "+", LiveOnTheme.TEXT, LiveOnTheme.TEXT_MUTED, false,
+			() -> allRanksOpen = !allRanksOpen)));
+		if (allRanksOpen)
+		{
+			for (int index = RankRules.FIRST_REQUESTED; index < RankRules.RANKS.size(); index++)
+			{
+				String rank = RankRules.RANKS.get(index);
+				List<RankRules.Requirement> requirements = view.rules.requirements(rank);
+				if (rank.equals(openRank))
+				{
+					card.add(openedRank(rank, requirements));
+					continue;
+				}
+				int[] progress = RankRules.progress(requirements);
+				boolean done = progress[0] == progress[1];
+				card.add(fixed(clickable(rank, rank + (index == current ? " (seu rank)" : ""), done ? "✓" : progress[0] + " de " + progress[1],
+					openRank.isEmpty() ? LiveOnTheme.TEXT : LiveOnTheme.TEXT_MUTED,
+					done ? LiveOnTheme.GREEN : LiveOnTheme.TEXT_MUTED, true, () -> openRank = rank)));
+			}
+		}
+		finish(card);
+	}
+
+	/** Stands out from the list, so that its requirements are not mistaken for other ranks. */
+	private JPanel openedRank(String rank, List<RankRules.Requirement> requirements)
+	{
+		int[] progress = RankRules.progress(requirements);
+		JPanel block = new Highlight();
+		JPanel title = new JPanel(new BorderLayout(6, 0));
+		title.setOpaque(false);
+		JLabel name = AgendaSection.label(rank, true);
+		name.setForeground(LiveOnTheme.TEXT);
+		title.add(name, BorderLayout.CENTER);
+		title.add(text(progress[0] + " de " + progress[1], LiveOnTheme.TEXT_MUTED), BorderLayout.EAST);
+		onClick(title, rank, name, () -> openRank = "");
+		block.add(fixed(title));
+		block.add(new Bar(progress[0], progress[1], LiveOnTheme.GREEN));
+		requirements(block, requirements, TEXT_WIDTH - 20);
+		JPanel holder = new JPanel(new BorderLayout());
+		holder.setOpaque(false);
+		holder.setBorder(BorderFactory.createEmptyBorder(3, 0, 5, 0));
+		holder.add(block, BorderLayout.CENTER);
+		return fixed(holder);
+	}
+
+	/** What is missing comes first. In a group of alternatives, one that is met hides the others. */
+	private static void requirements(JPanel card, List<RankRules.Requirement> requirements, int width)
+	{
+		List<RankRules.Requirement> missing = new ArrayList<>();
+		List<RankRules.Requirement> done = new ArrayList<>();
+		List<RankRules.Requirement> alternatives = new ArrayList<>();
+		for (RankRules.Requirement requirement : requirements)
+		{
+			if (requirement.state == RankRules.State.DONE) done.add(requirement);
+			else if (requirement.alternative) alternatives.add(requirement);
+			else missing.add(requirement);
+		}
+		if (done.stream().anyMatch(requirement -> requirement.alternative)) alternatives.clear();
+		for (RankRules.Requirement requirement : missing)
+		{
+			card.add(requirement(requirement, width));
+			if (requirement.needed == 0) continue;
+			card.add(new Bar(requirement.reached, requirement.needed, LiveOnTheme.GOLD));
+			int left = requirement.needed - requirement.reached;
+			AgendaSection.line(card, left == 1 ? "Falta 1 ponto" : "Faltam " + left + " pontos", false, LiveOnTheme.TEXT_MUTED, width);
+			card.add(Box.createVerticalStrut(4));
+		}
+		if (!alternatives.isEmpty())
+		{
+			// Set apart by a step to the right, so that the title is not read as one more item.
+			JPanel group = column();
+			group.setBorder(BorderFactory.createEmptyBorder(0, 10, 3, 0));
+			for (RankRules.Requirement requirement : alternatives) group.add(requirement(requirement, width - 10));
+			JPanel title = new JPanel(new BorderLayout());
+			title.setOpaque(false);
+			title.setBorder(BorderFactory.createEmptyBorder(3, 0, 1, 0));
+			title.add(text(missing.isEmpty() ? "Falta só um destes:" : "E mais um destes:", LiveOnTheme.TEXT_MUTED), BorderLayout.CENTER);
+			card.add(fixed(title));
+			card.add(fixed(group));
+		}
+		for (RankRules.Requirement requirement : done) card.add(requirement(requirement, width));
+	}
+
+	/** Red cross: missing. Yellow number: on the way. Green check: done, with the number reached. */
+	private static JPanel requirement(RankRules.Requirement requirement, int width)
+	{
+		boolean done = requirement.state == RankRules.State.DONE;
+		boolean absent = !done && "falta".equals(requirement.value);
+		boolean below = requirement.state == RankRules.State.UNKNOWN;
+		JPanel row = new JPanel(new BorderLayout(6, 0));
+		row.setOpaque(false);
+		row.setBorder(BorderFactory.createEmptyBorder(3, 0, 3, 0));
+		JPanel names = column();
+		row.add(names, BorderLayout.CENTER);
+		JPanel marks = new JPanel(new BorderLayout(6, 0));
+		marks.setOpaque(false);
+		if (!below)
+		{
+			if (done) marks.add(text("✓", LiveOnTheme.GREEN), BorderLayout.EAST);
+			if (absent) marks.add(text("✕", LiveOnTheme.RED), BorderLayout.EAST);
+			else if (!requirement.value.isEmpty())
+			{
+				JLabel number = text(requirement.value, done ? LiveOnTheme.TEXT_MUTED : LiveOnTheme.GOLD);
+				marks.add(number, BorderLayout.CENTER);
+				// What was needed no longer matters when there is no room for it.
+				if (done && text(requirement.label, LiveOnTheme.TEXT).getPreferredSize().width + 6 + marks.getPreferredSize().width > width)
+					number.setText(requirement.value.split("/")[0]);
+			}
+			row.add(marks, BorderLayout.EAST);
+		}
+		AgendaSection.line(names, requirement.label, false, LiveOnTheme.TEXT, below ? width : width - 6 - marks.getPreferredSize().width);
+		// An instruction does not fit beside the name.
+		if (below) AgendaSection.line(names, requirement.value, false, LiveOnTheme.GOLD, width - 10);
+		return fixed(row);
+	}
+
+	private static JPanel rankTitle(String rank, Icon icon, String progress)
+	{
+		JPanel row = new JPanel(new BorderLayout(6, 0));
+		row.setOpaque(false);
+		row.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
+		row.add(new JLabel(icon(icon, rank)), BorderLayout.WEST);
+		JLabel name = AgendaSection.label(rank, true);
+		name.setForeground(LiveOnTheme.TEXT);
+		row.add(name, BorderLayout.CENTER);
+		if (progress != null) row.add(text(progress, LiveOnTheme.TEXT_MUTED), BorderLayout.EAST);
+		return row;
+	}
+
+	private JPanel clickable(String key, String name, String value, Color nameColor, Color valueColor, boolean line, Runnable action)
+	{
+		JPanel row = line ? line() : new JPanel(new BorderLayout(6, 0));
+		row.setOpaque(false);
+		JLabel label = text(name, nameColor);
+		row.add(label, BorderLayout.CENTER);
+		row.add(text(value, valueColor), BorderLayout.EAST);
+		onClick(row, key, label, action);
+		return row;
+	}
+
+	private void onClick(JPanel row, String key, JLabel name, Runnable action)
+	{
+		rowNames.put(key, name);
+		row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+		row.addMouseListener(new MouseAdapter()
+		{
+			@Override public void mousePressed(MouseEvent event)
+			{
+				if (!SwingUtilities.isLeftMouseButton(event)) return;
+				int before = heightInView(key);
+				action.run();
+				render();
+				keepInPlace(key, before);
+			}
+		});
+	}
+
+	private int heightInView(String key)
+	{
+		JViewport viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+		JLabel name = rowNames.get(key);
+		return viewport == null || name == null ? 0 : SwingUtilities.convertPoint(name, 0, 0, viewport).y;
+	}
+
+	/** Another rank that closes above would pull the clicked one away from the mouse. */
+	private void keepInPlace(String key, int before)
+	{
+		JViewport viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, this);
+		if (viewport == null || viewport.getParent() == null) return;
+		viewport.getParent().validate();
+		int y = viewport.getViewPosition().y + heightInView(key) - before;
+		int last = Math.max(0, viewport.getView().getHeight() - viewport.getHeight());
+		viewport.setViewPosition(new Point(0, Math.max(0, Math.min(last, y))));
+	}
+
+	/** A thin line separates it from the one above. */
+	private static JPanel line()
+	{
+		JPanel row = new JPanel(new BorderLayout(6, 0));
+		row.setOpaque(false);
+		row.setBorder(BorderFactory.createCompoundBorder(
+			BorderFactory.createMatteBorder(1, 0, 0, 0, LiveOnTheme.DIVIDER),
+			BorderFactory.createEmptyBorder(4, 0, 4, 0)));
+		return row;
+	}
+
+	private static JPanel column()
+	{
+		JPanel panel = new JPanel();
+		panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+		panel.setOpaque(false);
+		return panel;
+	}
+
+	private static JLabel text(String value, Color color)
+	{
+		JLabel label = AgendaSection.label(value, false);
+		label.setForeground(color);
+		return label;
+	}
+
+	private void finish(JPanel card)
+	{
+		card.setOpaque(true);
+		// Darker than the page, or the blocks would run into each other.
+		card.setBackground(LiveOnTheme.BACKGROUND);
+		LiveOnTheme.roundCard(card, null, new Insets(7, 8, 6, 8));
+		content.add(fixed(card));
+		content.add(Box.createVerticalStrut(6));
+	}
+
+	/** As wide as the panel, only as tall as it needs. */
+	private static JPanel fixed(JPanel panel)
+	{
+		panel.setAlignmentX(LEFT_ALIGNMENT);
+		panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, panel.getPreferredSize().height));
+		return panel;
+	}
+
+	/** The special titles have another name in the clan. */
+	static String displayedRank(String rank)
+	{
+		int index = RankRules.index(rank);
+		if (index >= 0) return RankRules.RANKS.get(index);
+		switch (rank == null ? "" : rank.trim().toLowerCase(Locale.ROOT))
+		{
+			case "": return "Rank não identificado";
 			case "completionist": return "Diary 50%+";
 			case "quester": return "Diary 100%";
 			case "beast": return "Colaborador";
 			case "berserker": return "MVP EHB";
 			case "skiller": return "MVP EHP";
 			case "gold": return "MVP Drops";
-			default: return rankName;
+			default: return rank;
 		}
 	}
 
-	private static String nextProgressionRank(String currentRank)
+	private static Icon icon(Icon supplied, String rank)
 	{
-		int index = progressionIndex(currentRank);
-		if (index < 0 || index + 1 >= PROGRESSION.size()) return null;
-		String next = PROGRESSION.get(index + 1);
-		return next.substring(0, 1).toUpperCase(Locale.ROOT) + next.substring(1);
+		Icon icon = supplied != null ? supplied : RankVisuals.rankIconFor(rank);
+		return icon == null ? new Dot(RankVisuals.rankColor(rank)) : new ScaledIcon(icon);
 	}
 
-	private static boolean isNormalRank(String rankName)
+	/** Paints itself because a card clears the background of what is inside it. */
+	private static final class Highlight extends JPanel
 	{
-		return progressionIndex(rankName) >= 0 || normalize(rankName).contains("não identificado")
-			|| normalize(rankName).contains("carregando");
-	}
-
-	private static boolean isMaximumRank(String rankName)
-	{
-		String normalized = normalize(rankName);
-		return normalized.equals("general") || normalized.equals("brigadier");
-	}
-
-	private static boolean isEligibleRank(String rankName)
-	{
-		return progressionIndex(rankName) >= 2;
-	}
-
-	private static String normalize(String value)
-	{
-		return value == null ? "" : value.trim().toLowerCase(Locale.ROOT);
-	}
-
-	private static JLabel line(String text)
-	{
-		JLabel label = new JLabel(wrapped(text, REQUIREMENT_TEXT_WIDTH));
-		label.setBorder(BorderFactory.createEmptyBorder(2, 3, 2, 3));
-		label.setAlignmentX(Component.LEFT_ALIGNMENT);
-		label.setVerticalAlignment(JLabel.TOP);
-		String normalized = normalize(text);
-		if (normalized.startsWith("! abra o banco"))
+		private Highlight()
 		{
-			label.setText(wrapped(text, REQUIREMENT_NOTICE_TEXT_WIDTH));
-			label.setForeground(LiveOnTheme.GREEN);
-			label.setBackground(LiveOnTheme.GREEN_SOFT);
-			label.setOpaque(true);
-			label.setFont(label.getFont().deriveFont(Font.BOLD));
-			label.setBorder(BorderFactory.createCompoundBorder(
-				BorderFactory.createLineBorder(new Color(86, 118, 36)),
-				BorderFactory.createEmptyBorder(5, 6, 5, 6)));
-			Dimension noticeSize = new Dimension(REQUIREMENT_NOTICE_WIDTH, label.getPreferredSize().height);
-			label.setPreferredSize(noticeSize);
-			label.setMaximumSize(noticeSize);
+			setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+			setOpaque(false);
+			setBorder(BorderFactory.createEmptyBorder(6, 10, 6, 7));
 		}
-		else if (text.trim().startsWith("✓"))
-			label.setForeground(LiveOnTheme.GREEN);
-		else if (text.trim().startsWith("✕"))
-			label.setForeground(LiveOnTheme.RED);
-		else if (text.trim().startsWith("!"))
-			label.setForeground(LiveOnTheme.GOLD);
-		else label.setForeground(LiveOnTheme.TEXT_MUTED);
-		return label;
-	}
 
-	private static String missingSummary(List<String> missing)
-	{
-		if (missing == null || missing.isEmpty())
-			return wrapped("Nenhuma pendência detectada.", NEXT_REQUIREMENT_TEXT_WIDTH);
-		StringBuilder text = new StringBuilder("<html><body><table cellspacing='0' cellpadding='0' width='")
-			.append(NEXT_REQUIREMENT_TEXT_WIDTH).append("'><tr><td colspan='2'>Falta:</td></tr>");
-		for (int index = 0; index < missing.size(); index++)
+		@Override protected void paintComponent(Graphics graphics)
 		{
-			String value = missing.get(index).replaceFirst("^[!✕—]\\s*", "");
-			text.append("<tr><td valign='top' width='10'>•</td><td width='")
-				.append(NEXT_REQUIREMENT_TEXT_WIDTH - 10).append("'>")
-				.append(value).append("</td></tr>");
+			graphics.setColor(LiveOnTheme.DIVIDER);
+			graphics.fillRect(0, 0, getWidth(), getHeight());
+			graphics.setColor(LiveOnTheme.GOLD);
+			graphics.fillRect(0, 0, 3, getHeight());
 		}
-		return text.append("</table></body></html>").toString();
 	}
 
-	private static String wrapped(String value, int width)
+	private static final class Bar extends JPanel
 	{
-		return "<html><body style='width: " + width + "px; overflow-wrap: break-word'>" + value + "</body></html>";
-	}
+		private final int done;
+		private final int total;
+		private final Color color;
 
-	private static void setWrappedText(JLabel label, String value)
-	{
-		setWrappedText(label, value, ICON_TEXT_WIDTH);
-	}
-
-	private static void setWrappedText(JLabel label, String value, int width)
-	{
-		String safeValue = value == null || value.trim().isEmpty() ? " " : value;
-		label.putClientProperty("plainText", safeValue);
-		label.setText(wrapped(safeValue, width));
-	}
-
-	private static String plainText(JLabel label)
-	{
-		Object value = label.getClientProperty("plainText");
-		return value == null ? label.getText() : value.toString();
-	}
-
-	private static Icon rankIconFor(String rankName)
-	{
-		Icon icon = RankVisuals.rankIconFor(rankName);
-		return icon != null ? icon : new RankIcon(RankVisuals.rankColor(rankName));
-	}
-
-	private static Icon compactRankIcon(Icon icon)
-	{
-		if (icon == null || (icon.getIconWidth() == RANK_ICON_SIZE && icon.getIconHeight() == RANK_ICON_SIZE))
+		private Bar(int done, int total, Color color)
 		{
-			return icon;
+			this.color = color;
+			this.done = done;
+			this.total = Math.max(1, total);
+			setOpaque(false);
+			setAlignmentX(LEFT_ALIGNMENT);
+			setPreferredSize(new Dimension(10, 13));
+			setMaximumSize(new Dimension(Integer.MAX_VALUE, 13));
 		}
-		return new ScaledIcon(icon, RANK_ICON_SIZE);
+
+		@Override protected void paintComponent(Graphics graphics)
+		{
+			Graphics2D g = (Graphics2D) graphics.create();
+			g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+			g.setColor(LiveOnTheme.CARD_EDGE);
+			g.fillRoundRect(0, 3, getWidth(), 5, 5, 5);
+			g.setColor(color);
+			if (done > 0) g.fillRoundRect(0, 3, getWidth() * done / total, 5, 5, 5);
+			g.dispose();
+		}
+	}
+
+	private static final class RefreshIcon implements Icon
+	{
+		@Override public void paintIcon(Component component, Graphics graphics, int x, int y)
+		{
+			Graphics2D g = (Graphics2D) graphics.create();
+			g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+			g.setColor(LiveOnTheme.TEXT_MUTED);
+			g.setStroke(new BasicStroke(1.6f));
+			g.drawArc(x + 2, y + 2, 9, 9, 60, 290);
+			g.fillPolygon(new int[]{x + 8, x + 13, x + 12}, new int[]{y + 4, y + 5, y}, 3);
+			g.dispose();
+		}
+
+		@Override public int getIconWidth() { return 14; }
+		@Override public int getIconHeight() { return 14; }
 	}
 
 	private static final class ScaledIcon implements Icon
@@ -577,16 +603,17 @@ final class RanksPanel extends JPanel
 		private final Icon source;
 		private final double scale;
 
-		private ScaledIcon(Icon source, int maximumSize)
+		private ScaledIcon(Icon source)
 		{
 			this.source = source;
-			this.scale = Math.min((double) maximumSize / Math.max(1, source.getIconWidth()),
-				(double) maximumSize / Math.max(1, source.getIconHeight()));
+			scale = Math.min(1, Math.min((double) ICON_SIZE / Math.max(1, source.getIconWidth()),
+				(double) ICON_SIZE / Math.max(1, source.getIconHeight())));
 		}
 
 		@Override public void paintIcon(Component component, Graphics graphics, int x, int y)
 		{
 			Graphics2D scaled = (Graphics2D) graphics.create();
+			scaled.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 			scaled.translate(x, y);
 			scaled.scale(scale, scale);
 			source.paintIcon(component, scaled, 0, 0);
@@ -597,78 +624,19 @@ final class RanksPanel extends JPanel
 		@Override public int getIconHeight() { return (int) Math.ceil(source.getIconHeight() * scale); }
 	}
 
-	private static final class RankIcon implements Icon
+	private static final class Dot implements Icon
 	{
 		private final Color color;
-		private RankIcon(Color color) { this.color = color; }
+
+		private Dot(Color color) { this.color = color; }
+
 		@Override public void paintIcon(Component component, Graphics graphics, int x, int y)
 		{
 			graphics.setColor(color);
-			graphics.fillOval(x + 2, y + 2, 9, 9);
-			graphics.setColor(Color.WHITE);
-			graphics.drawOval(x + 2, y + 2, 9, 9);
+			graphics.fillOval(x + 3, y + 3, 9, 9);
 		}
-		@Override public int getIconWidth() { return RANK_ICON_SIZE; }
-		@Override public int getIconHeight() { return RANK_ICON_SIZE; }
-	}
 
-	String getCurrentRank() { return requestCandidate; }
-	String getNextRank() { return requestCandidate; }
-	String getDisplayedAvailableRank() { return plainText(availableRank); }
-	String getDisplayedNextRank() { return plainText(nextRank); }
-	String getDisplayedNextRequirements() { return nextMissing.getText(); }
-	String getDisplayedCurrentClanRank() { return actualRank.getText(); }
-	boolean isSpecialNoticeVisible() { return specialCard.isVisible(); }
-	boolean isProgressionVisible() { return availableCard.isVisible() && nextCard.isVisible() && requirementsCard.isVisible(); }
-	boolean isRequestButtonInHeader() { return requestRank.getParent() == header; }
-	boolean isRequestButtonImmediatelyAfterAvailableRank()
-	{
-		if (requestRank.getParent() != header || availableCard.getParent() != header) return false;
-		int availableIndex = header.getComponentZOrder(availableCard);
-		int requestIndex = header.getComponentZOrder(requestRank);
-		if (availableIndex < 0 || requestIndex <= availableIndex) return false;
-		for (int index = availableIndex + 1; index < requestIndex; index++)
-		{
-			if (!(header.getComponent(index) instanceof Box.Filler)) return false;
-		}
-		return true;
-	}
-	String getRequirementsDescription() { return helper.getText(); }
-	void setStatus(String text) { SwingUtilities.invokeLater(() -> status.setText(text)); }
-	void setRankRequestState(boolean pending, int cooldownSeconds)
-	{
-		requestPending = pending;
-		requestCooldownSeconds = Math.max(0, cooldownSeconds);
-		SwingUtilities.invokeLater(() ->
-		{
-			if (!requestRank.isVisible()) return;
-			if (requestPending)
-			{
-				requestRank.setEnabled(false);
-				requestRank.setText(REQUEST_PENDING_TEXT);
-				requestRank.setToolTipText("Aguarde a análise da staff");
-				status.setText(REQUEST_PENDING_STATUS);
-			}
-			else if (requestCooldownSeconds > 0)
-			{
-				requestRank.setEnabled(false);
-				requestRank.setText("Aguarde " + cooldownLabel(requestCooldownSeconds));
-				requestRank.setToolTipText("Uma solicitação foi resolvida recentemente");
-			}
-		});
-	}
-
-	private static String cooldownLabel(int seconds)
-	{
-		int minutes = Math.max(1, (seconds + 59) / 60);
-		return minutes + (minutes == 1 ? " min" : " min");
-	}
-	void setStatusSuccess(String text)
-	{
-		SwingUtilities.invokeLater(() ->
-		{
-			status.setText(text);
-			status.setForeground(LiveOnTheme.GREEN);
-		});
+		@Override public int getIconWidth() { return ICON_SIZE; }
+		@Override public int getIconHeight() { return ICON_SIZE; }
 	}
 }

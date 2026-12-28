@@ -10,7 +10,6 @@ import java.awt.Rectangle;
 import java.io.IOException;
 import java.io.InputStream;
 import javax.swing.BorderFactory;
-import javax.swing.Icon;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
@@ -105,7 +104,7 @@ final class ClanMessagesPanel extends PluginPanel
 	private final JLabel connectionWarningLabel = new JLabel("", SwingConstants.CENTER);
 	private int connectionWarningAttempts;
 
-	ClanMessagesPanel(Runnable publishBroadcastAction, Runnable publishClanAction, Runnable verifyTokenAction, Runnable clearMessagesAction, Runnable refreshRanksAction, Runnable resetRanksAction, Runnable requestRankAction, Runnable refreshRankRequestsAction, java.util.function.Consumer<Integer> deleteRankRequestAction, java.util.function.Consumer<RankRequestsPanel.RankRequest> confirmRankRequestAction, java.util.function.Consumer<RankRequestsPanel.RankRequest> declineRankRequestAction, Runnable refreshSentMessagesAction, java.util.function.Consumer<StaffSentMessage> deleteSentMessageAction, java.util.function.Consumer<StaffSentMessage> resendSentMessageAction, java.util.function.Consumer<StaffSentMessage> togglePinnedMessageAction, java.util.function.Consumer<String> publishPanelNoticeAction, Runnable removePanelNoticeAction, java.util.function.Consumer<ClanMessagesPlugin.EventOverlayState> saveEventOverlayAction, Runnable refreshLivesAction, java.util.function.BiConsumer<String, String> saveLiveChannelAction, java.util.function.Consumer<LiveChannel> deleteLiveChannelAction, Runnable refreshMvpMembersAction, java.util.function.Consumer<String> saveMvpMemberAction, java.util.function.Consumer<MvpMember> deleteMvpMemberAction, Runnable refreshClanTagsAction, java.util.function.BiConsumer<String, String> createClanTagAction, java.util.function.BiConsumer<ClanTag, String> addClanTagMemberAction, java.util.function.Consumer<ClanTag> deleteClanTagAction, java.util.function.BiConsumer<ClanTag, ClanTagMember> removeClanTagMemberAction, Runnable refreshPbCategoriesAction, java.util.function.Consumer<PbCategory> selectPbCategoryAction, String initialStaffAccessKey, java.util.function.Consumer<String> saveStaffAccessKeyAction, net.runelite.client.util.AsyncBufferedImage mvpDropIcon)
+	ClanMessagesPanel(Runnable publishBroadcastAction, Runnable publishClanAction, Runnable verifyTokenAction, Runnable clearMessagesAction, Runnable refreshRanksAction, Runnable requestRankAction, Runnable refreshRankRequestsAction, java.util.function.Consumer<Integer> deleteRankRequestAction, java.util.function.Consumer<RankRequestsPanel.RankRequest> confirmRankRequestAction, java.util.function.Consumer<RankRequestsPanel.RankRequest> declineRankRequestAction, Runnable refreshSentMessagesAction, java.util.function.Consumer<StaffSentMessage> deleteSentMessageAction, java.util.function.Consumer<StaffSentMessage> resendSentMessageAction, java.util.function.Consumer<StaffSentMessage> togglePinnedMessageAction, java.util.function.Consumer<String> publishPanelNoticeAction, Runnable removePanelNoticeAction, java.util.function.Consumer<ClanMessagesPlugin.EventOverlayState> saveEventOverlayAction, Runnable refreshLivesAction, java.util.function.BiConsumer<String, String> saveLiveChannelAction, java.util.function.Consumer<LiveChannel> deleteLiveChannelAction, Runnable refreshMvpMembersAction, java.util.function.Consumer<String> saveMvpMemberAction, java.util.function.Consumer<MvpMember> deleteMvpMemberAction, Runnable refreshClanTagsAction, java.util.function.BiConsumer<String, String> createClanTagAction, java.util.function.BiConsumer<ClanTag, String> addClanTagMemberAction, java.util.function.Consumer<ClanTag> deleteClanTagAction, java.util.function.BiConsumer<ClanTag, ClanTagMember> removeClanTagMemberAction, Runnable refreshPbCategoriesAction, java.util.function.Consumer<PbCategory> selectPbCategoryAction, String initialStaffAccessKey, java.util.function.Consumer<String> saveStaffAccessKeyAction, net.runelite.client.util.AsyncBufferedImage mvpDropIcon)
 	{
 		super(false);
 		mvpTab = new MvpPanel(mvpDropIcon);
@@ -116,7 +115,7 @@ final class ClanMessagesPanel extends PluginPanel
 		mvpManagementTab = new MvpManagementPanel(refreshMvpMembersAction, saveMvpMemberAction, deleteMvpMemberAction);
 		clanTagsTab = new ClanTagsPanel(refreshClanTagsAction, createClanTagAction,
 			addClanTagMemberAction, deleteClanTagAction, removeClanTagMemberAction);
-		ranksTab = new RanksPanel(refreshRanksAction, resetRanksAction, requestRankAction);
+		ranksTab = new RanksPanel(refreshRanksAction, requestRankAction);
 		rankRequestsTab = new RankRequestsPanel(refreshRankRequestsAction, deleteRankRequestAction, confirmRankRequestAction, declineRankRequestAction);
 		liveOnTab = new LiveOnPanel(refreshLivesAction, saveLiveChannelAction, deleteLiveChannelAction);
 		pbTab = new PbPanel(refreshPbCategoriesAction, selectPbCategoryAction);
@@ -400,15 +399,7 @@ final class ClanMessagesPanel extends PluginPanel
 		}
 		else
 		{
-			ViewportWidthPanel viewportContent = new ViewportWidthPanel();
-			viewportContent.add(component, BorderLayout.CENTER);
-			JScrollPane pageScroll = new JScrollPane(viewportContent);
-			pageScroll.setBorder(BorderFactory.createEmptyBorder());
-			pageScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-			pageScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED);
-			pageScroll.getVerticalScrollBar().setUnitIncrement(16);
-			pageScroll.setMinimumSize(new Dimension(0, 0));
-			mainCards.add(pageScroll, pageKey);
+			mainCards.add(pageScroll(component), pageKey);
 		}
 		LiveOnTheme.PillButton button = new LiveOnTheme.PillButton(title, createUiIcon(iconType));
 		button.setName(pageKey);
@@ -429,6 +420,39 @@ final class ClanMessagesPanel extends PluginPanel
 		constraints.fill = java.awt.GridBagConstraints.HORIZONTAL;
 		constraints.insets = new java.awt.Insets(0, index > 0 ? 2 : 0, 6, 0);
 		navigationGrid.add(button, constraints);
+	}
+
+	/** The bar always has its place, so that the page does not get narrower when it becomes longer. */
+	static JScrollPane pageScroll(JPanel component)
+	{
+		ViewportWidthPanel viewportContent = new ViewportWidthPanel();
+		viewportContent.add(component, BorderLayout.CENTER);
+		JScrollPane pageScroll = new JScrollPane(viewportContent)
+		{
+			@Override public javax.swing.JScrollBar createVerticalScrollBar()
+			{
+				return new ScrollBar(javax.swing.JScrollBar.VERTICAL)
+				{
+					@Override public void paint(java.awt.Graphics graphics)
+					{
+						if (getVisibleAmount() < getMaximum() - getMinimum())
+						{
+							super.paint(graphics);
+							return;
+						}
+						// Nothing to scroll: only its place is kept.
+						graphics.setColor(component.getBackground());
+						graphics.fillRect(0, 0, getWidth(), getHeight());
+					}
+				};
+			}
+		};
+		pageScroll.setBorder(BorderFactory.createEmptyBorder());
+		pageScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+		pageScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
+		pageScroll.getVerticalScrollBar().setUnitIncrement(16);
+		pageScroll.setMinimumSize(new Dimension(0, 0));
+		return pageScroll;
 	}
 
 	private static final class ViewportWidthPanel extends JPanel implements Scrollable
@@ -1264,18 +1288,8 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		mvpTab.updateEfficiencyRankings(ehb, ownEhb, ehp, ownEhp);
 	}
-	void updateRanks(String playerName, String clanRank, javax.swing.Icon clanRankIcon,
-		String evaluatedRank, javax.swing.Icon evaluatedRankIcon,
-		String possibleRank, javax.swing.Icon possibleRankIcon, java.util.List<String> nextChecks,
-		java.util.List<String> overviewChecks, String advice)
-	{
-		ranksTab.update(playerName, clanRank, clanRankIcon, evaluatedRank, evaluatedRankIcon,
-			possibleRank, possibleRankIcon,
-			nextChecks, overviewChecks, advice);
-	}
-	void clearRankDetails() { ranksTab.clearDetails(); }
+	void updateRanks(RankView view) { ranksTab.update(view); }
 	void clearRanksStatus() { ranksTab.setStatus(" "); }
-	void resetRanks() { ranksTab.reset(); }
 	void setRankRequestState(boolean pending, int cooldownSeconds)
 	{
 		ranksTab.setRankRequestState(pending, cooldownSeconds);
