@@ -45,6 +45,10 @@ Veja quais membros vinculados estão ao vivo na Twitch, abra a transmissão pelo
 
 Os próximos eventos do clã aparecem no painel com contagem regressiva. Clique em **Me avisar** para receber um aviso do RuneLite 15 minutos antes.
 
+## Resumo da sessão
+
+Enquanto você joga e depois de sair, o painel mostra tempo jogado, XP, EHB, valor dos drops, kills, itens novos do Collection Log e destaques. O EHB é calculado com as taxas do Wise Old Man. Clique em **-** para ver só os totais. O resumo fica só no seu computador e pode ser desligado nas configurações.
+
 ## Drops e pets no Discord
 
 Opcionalmente, o plugin publica drops elegíveis e pets no Discord do clã com captura do jogo e informações do drop. Filtros de valor, item e origem reduzem publicações desnecessárias; drops de PvP e mundos temporários são desconsiderados.

@@ -41,6 +41,7 @@ import net.runelite.api.gameval.InventoryID;
 import net.runelite.api.gameval.DBTableID;
 import net.runelite.api.gameval.ItemID;
 import net.runelite.api.gameval.NpcID;
+import net.runelite.api.gameval.VarClientID;
 import net.runelite.api.gameval.VarbitID;
 import net.runelite.api.widgets.Widget;
 import net.runelite.client.callback.ClientThread;
@@ -159,6 +160,9 @@ public class ClanMessagesPlugin extends Plugin
 	// Internal script called by rebuildchatbox after the vanilla clan rank is resolved.
 	private static final int ADD_CHATBOX_MESSAGE_SCRIPT = 4483;
 	private static final Pattern COLOR_TAG_PATTERN = Pattern.compile("<col=[0-9a-fA-F]{6}>|</col>");
+	/** Time and experience, about every three seconds; a kill or a drop shows up on its own tick. */
+	private static final int SESSION_PANEL_TICKS = 5;
+	private static final long EHB_RATES_RETRY_MILLIS = 5 * 60_000;
 	private static final String AGENDA_REMINDERS_KEY = "agendaReminders";
 	private static final String WOM_USER_AGENT = "Live-On-RuneLite-Plugin";
 	// Drop exceptions modelled after Dink's loot filters. A trailing '*' matches
@@ -278,6 +282,11 @@ public class ClanMessagesPlugin extends Plugin
 	private ManualBingoClient manualBingo;
 	private SyncClient syncClient;
 	private final ClanAgenda agenda = new ClanAgenda();
+	private final SessionSummary session = new SessionSummary();
+	private boolean enteringGame = true;
+	private volatile EhbRates ehbRates;
+	private volatile String ehbRatesType = "";
+	private long nextEhbRatesAttempt;
 	/** RuneLite's client plus the account key on requests to the clan server. */
 	private OkHttpClient clanHttp;
 	private AccountLink accountLink;
@@ -592,6 +601,8 @@ public class ClanMessagesPlugin extends Plugin
 			{
 				panel.setPbParticipationEnabled(config.pbRankingEnabled());
 			}
+			// Also on the login screen, where no game tick would do it.
+			if ("sessionSummaryEnabled".equals(event.getKey())) clientThread.invokeLater(this::updateSessionPanel);
 			if ("statsEnabled".equals(event.getKey()) && panel != null)
 			{
 				panel.setMvpParticipationEnabled(config.statsEnabled());
@@ -875,8 +886,10 @@ public class ClanMessagesPlugin extends Plugin
 					LootRecordType.EVENT.name(), null, null);
 			}
 		}
+		if (event.getType() == ChatMessageType.GAMEMESSAGE && !isTemporaryLootWorld()) session.logChat(message);
 		if (event.getType() == ChatMessageType.GAMEMESSAGE && PET_TRIGGER_PATTERN.matcher(message).matches())
 		{
+			if (!isTemporaryLootWorld() && !message.toLowerCase(java.util.Locale.ROOT).contains("would have been")) session.pet();
 			if (config.discordDropsEnabled() && client.getLocalPlayer() != null)
 			{
 				pendingPet = true;
@@ -983,6 +996,14 @@ public class ClanMessagesPlugin extends Plugin
 	@Subscribe
 	public void onScriptPreFired(ScriptPreFired event)
 	{
+		if (event.getScriptId() == ScriptID.NOTIFICATION_DELAY)
+		{
+			String title = client.getVarcStrValue(VarClientID.NOTIFICATION_TITLE);
+			String text = client.getVarcStrValue(VarClientID.NOTIFICATION_MAIN);
+			if (title != null && text != null && !isTemporaryLootWorld())
+				session.logPopup(Text.removeTags(title), Text.removeTags(text.replace("<br>", " ")));
+			return;
+		}
 		if (event.getScriptId() != ADD_CHATBOX_MESSAGE_SCRIPT)
 		{
 			return;
@@ -1263,11 +1284,33 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		try
 		{
+			rememberSessionLoot(items, singleItemValueOverride, dropEventId);
+		}
+		catch (RuntimeException exception)
+		{
+			// Only a summary for the player: it must never cost the drop itself.
+			log.debug("Loot left out of the session summary", exception);
+		}
+		try
+		{
 			processDetectedLoot(source, items, category, npcId, singleItemValueOverride, dropEventId);
 		}
 		catch (RuntimeException exception)
 		{
 			recordDropFailure(dropEventId, "DETECT", exception);
+		}
+	}
+
+	private void rememberSessionLoot(Collection<ItemStack> items, Long singleItemValueOverride, String dropEventId)
+	{
+		if (isTemporaryLootWorld() || !session.newLoot(dropEventId)) return;
+		List<ItemStack> grouped = groupDropStacks(items);
+		for (ItemStack item : grouped)
+		{
+			long unit = singleItemValueOverride != null && grouped.size() == 1 ? singleItemValueOverride
+				: DropItemPricing.unitPrice(itemManager, item.getId());
+			session.drop(itemManager.getItemComposition(item.getId()).getName(), item.getQuantity(), unit * item.getQuantity(),
+				() -> itemManager.getImage(item.getId(), item.getQuantity(), item.getQuantity() > 1));
 		}
 	}
 
@@ -1433,6 +1476,7 @@ public class ClanMessagesPlugin extends Plugin
 		lastLootCount = parsed.getValue();
 		lastLootCountTick = client.getTickCount();
 		raidLootContext.remember(lastLootCountSource, lastLootCount, lastLootCountTick);
+		if (message.contains(" count ") && !isTemporaryLootWorld()) session.kill(lastLootCountSource, lastLootCount);
 	}
 
 	private void rememberWaveMode(String message)
@@ -3792,6 +3836,14 @@ public class ClanMessagesPlugin extends Plugin
 			boolean backpack = pendingPetBackpack;
 			Boolean previouslyOwned = pendingPetPreviouslyOwned == null ? Boolean.TRUE : pendingPetPreviouslyOwned;
 			resetPendingPet();
+			if (!duplicate && petName != null)
+			{
+				// The clan message does not always name the boss; then it is the last one killed.
+				String petSource = petSourceFromMilestone(milestone);
+				java.util.OptionalInt petItem = dropRarityService.findItemId(
+					petSource == null ? lastLootCountSource : petSource, petName.trim());
+				session.petDetails(petName, petItem.isPresent() ? itemManager.getImage(petItem.getAsInt()) : null);
+			}
 			String account = localRecordAccount();
 			DropFrameCapture capture = dropFrameCapture;
 			// Same capture as drops: a missing frame sends the pet without an image instead of losing it.
@@ -3823,6 +3875,10 @@ public class ClanMessagesPlugin extends Plugin
 			}
 		}
 		if (!isTemporaryLootWorld())
+			session.tick(localRecordAccount(), System.currentTimeMillis(), client.getOverallExperience(),
+				client.getSkillExperiences());
+		if (session.takeNews() || client.getTickCount() % SESSION_PANEL_TICKS == 0) updateSessionPanel();
+		if (client.getTickCount() % 10 == 0) refreshEhbRates();
 		if (config.enabled() && client.getTickCount() % 10 == 0)
 			for (String reminder : agenda.dueReminders(java.time.Instant.now().getEpochSecond(), java.time.ZoneId.systemDefault()))
 				notifier.notify("Live On: " + reminder);
@@ -4335,6 +4391,7 @@ public class ClanMessagesPlugin extends Plugin
 			String totalBoss = (String) newPb.get("boss");
 			int totalTeamSize = totalBoss.contains("Theatre of Blood") ? tobTeamSize() : toaTeamSize();
 			Map<String, Object> values = pbPayload(tagModeIfMissing(totalBoss, resolvePendingMode()), totalTeamSize, seconds);
+			if (!isTemporaryLootWorld()) session.personalBest(totalBoss + " (total)", seconds);
 			submitPb((String) values.get("boss"), (String) values.get("mode"),
 				(Integer) values.get("teamSize"), seconds, "OVERALL");
 			pendingPbBoss = null;
@@ -4627,6 +4684,7 @@ public class ClanMessagesPlugin extends Plugin
 			if (recordedBoss.contains("Tombs of Amascut")) teamSize = toaTeamSize();
 			else if (recordedBoss.contains("Theatre of Blood")) teamSize = tobTeamSize();
 		}
+		if (!isTemporaryLootWorld()) session.personalBest(tagModeIfMissing(recordedBoss, mode), seconds);
 		Map<String, Object> values = pbPayload(tagModeIfMissing(recordedBoss, mode), teamSize, seconds);
 		submitPb((String) values.get("boss"), (String) values.get("mode"),
 			(Integer) values.get("teamSize"), seconds, timeType);
@@ -6101,10 +6159,12 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		if (event.getGameState() == GameState.LOGIN_SCREEN || event.getGameState() == GameState.HOPPING)
 		{
+			enteringGame = true;
 			clearPendingCaptures();
 		}
 		if (event.getGameState() == GameState.LOGIN_SCREEN)
 		{
+			updateSessionPanel();
 			clueRewardGate.clear();
 			dropScreenshotEncoder.clear();
 			configurePolling();
@@ -6132,7 +6192,12 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		else if (event.getGameState() == GameState.LOGGED_IN && config.enabled())
 		{
-			// Every loading screen comes back here too: only a real login starts it again.
+			// Every loading screen comes back here too: only a real login starts something again.
+			if (enteringGame)
+			{
+				enteringGame = false;
+				session.login();
+			}
 			if (!isPolling()) configurePolling();
 			if (Boolean.getBoolean(LOW_VALUE_DROP_TEST_PROPERTY) && !lowValueTestNoticeShown)
 			{
@@ -6624,6 +6689,55 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 					if (firstAnswer || RankEhb.hoursOf(accountEhb, accountKey) != previousEhb)
 						clientThread.invokeLater(() -> refreshRanksOnClientThread(false));
 				}
+			}
+		});
+	}
+
+	/** Client thread. The panel only draws again when something in it changed. */
+	private void updateSessionPanel()
+	{
+		if (panel == null) return;
+		panel.showSession(config.enabled() && config.sessionSummaryEnabled() && !isTemporaryLootWorld()
+			? session.snapshot(ehbRates) : null);
+	}
+
+	/** Once per account type while the game is open; the request says nothing about the player. */
+	private void refreshEhbRates()
+	{
+		if (!config.enabled() || !config.sessionSummaryEnabled()
+			|| authenticatedPlayerName == null || authenticatedPlayerName.isEmpty()) return;
+		String type = EhbRates.accountType(client.getVarbitValue(VarbitID.IRONMAN));
+		long now = System.currentTimeMillis();
+		if (type.equals(ehbRatesType))
+		{
+			if (ehbRates != null || now < nextEhbRatesAttempt) return;
+		}
+		ehbRates = null;
+		ehbRatesType = type;
+		nextEhbRatesAttempt = now + EHB_RATES_RETRY_MILLIS;
+		Request request = new Request.Builder().url(new HttpUrl.Builder()
+			.scheme("https").host("api.wiseoldman.net").addPathSegments("v2/efficiency/rates")
+			.addQueryParameter("metric", "ehb").addQueryParameter("type", type).build())
+			.header("Accept", "application/json").header("User-Agent", WOM_USER_AGENT).get().build();
+		okhttp3.Call call = clanHttp.newCall(request);
+		call.timeout().timeout(MEMBERSHIP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+		call.enqueue(new okhttp3.Callback()
+		{
+			@Override public void onFailure(okhttp3.Call failed, IOException exception)
+			{
+				log.debug("EHB rates not available", exception);
+			}
+
+			@Override public void onResponse(okhttp3.Call completed, Response response)
+			{
+				try (Response ignored = response)
+				{
+					if (!response.isSuccessful() || response.body() == null)
+						throw new IOException("WOM HTTP " + response.code());
+					EhbRates found = EhbRates.parse(gson, response.body().string());
+					if (type.equals(ehbRatesType)) ehbRates = found;
+				}
+				catch (IOException | RuntimeException exception) { log.debug("EHB rates not available", exception); }
 			}
 		});
 	}
