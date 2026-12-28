@@ -112,4 +112,16 @@ public class LiveOnPanelTest
 		assertTrue(joined, joined.contains("Gleuber"));
 		assertTrue(joined, joined.contains("Seja o primeiro"));
 	}
+
+	@Test
+	public void namesUseTheSmallFontInsteadOfBeingCut()
+	{
+		LiveOnTheme.NameLabel name = new LiveOnTheme.NameLabel("AmigoDoJacob", LiveOnTheme.regular());
+		int full = name.getPreferredSize().width;
+		name.setBounds(0, 0, full - 1, 16);
+		assertEquals(LiveOnTheme.small(), name.getFont());
+		assertTrue(name.getPreferredSize().width < full);
+		name.setBounds(0, 0, full, 16);
+		assertEquals(LiveOnTheme.regular(), name.getFont());
+	}
 }

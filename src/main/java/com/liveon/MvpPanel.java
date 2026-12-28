@@ -905,11 +905,10 @@ final class MvpPanel extends JPanel
 		JLabel crown = new JLabel("♛", SwingConstants.CENTER);
 		crown.setFont(crown.getFont().deriveFont(Font.BOLD, 18f));
 		crown.setForeground(GOLD);
-		JLabel name = new JLabel(shortName(playerName, 16));
+		JLabel name = new LiveOnTheme.NameLabel(playerName, LiveOnTheme.bold());
 		name.setToolTipText(playerName);
 		applyAccountIcon(name, accountType);
 		name.setForeground(LiveOnTheme.TEXT);
-		name.setFont(LiveOnTheme.bold());
 		JLabel caption = new JLabel("Líder do mês");
 		caption.setForeground(LiveOnTheme.TEXT_MUTED);
 		caption.setFont(LiveOnTheme.small());
@@ -988,11 +987,10 @@ final class MvpPanel extends JPanel
 		left.setOpaque(false);
 		left.add(place, BorderLayout.WEST);
 		left.add(movement, BorderLayout.EAST);
-		JLabel name = new JLabel(shortName(playerName, 16));
+		JLabel name = new LiveOnTheme.NameLabel(playerName, LiveOnTheme.regular());
 		name.setToolTipText(playerName);
 		applyAccountIcon(name, accountType);
 		name.setForeground(nameColor);
-		name.setFont(LiveOnTheme.regular());
 		JLabel value = new JLabel(valueText, SwingConstants.RIGHT);
 		value.setForeground(LiveOnTheme.TEXT);
 		value.setFont(LiveOnTheme.bold());

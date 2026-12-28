@@ -629,6 +629,7 @@ final class ClanMessagesPanel extends PluginPanel
 		modeSelector.setBorder(BorderFactory.createEmptyBorder(4, 0, 2, 0));
 		modeSelector.add(broadcastMode);
 		modeSelector.add(clanMode);
+		clanMode.setMargin(new java.awt.Insets(2, 2, 2, 2));
 		pinBroadcast.setToolTipText("Entregar este broadcast também aos próximos jogadores que entrarem");
 		JPanel composerOptions = new JPanel(new BorderLayout());
 		composerOptions.add(modeSelector, BorderLayout.NORTH);

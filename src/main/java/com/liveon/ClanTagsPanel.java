@@ -102,6 +102,7 @@ final class ClanTagsPanel extends JPanel
 			else removeMemberAction.accept(rows.get(selectedRow).tag, rows.get(selectedRow).member);
 		});
 		removeMember.setToolTipText("Remover o membro selecionado da etiqueta");
+		for (JButton button : new JButton[]{refresh, removeMember, deleteTag}) button.setMargin(new java.awt.Insets(2, 0, 2, 0));
 		JPanel actions = new JPanel(new GridLayout(2, 2, 3, 3));
 		actions.add(refresh);
 		actions.add(removeMember);

@@ -691,7 +691,9 @@ final class LiveOnPanel extends JPanel
 		JPanel text = new JPanel();
 		text.setOpaque(false);
 		text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
-		JLabel heading = new JLabel("<html><b>&#128204;&nbsp;Drop&nbsp;do&nbsp;dia</b></html>");
+		// Plain text on purpose: on Java 17 a bold HTML label with this emoji wraps its last letter.
+		JLabel heading = new JLabel("\uD83D\uDCCC Drop do dia");
+		heading.setFont(LiveOnTheme.bold());
 		heading.setForeground(LiveOnTheme.GOLD);
 		heading.setAlignmentX(LEFT_ALIGNMENT);
 		JLabel who = new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'><b>" + wrapSafe(player) + "</b></div></html>");

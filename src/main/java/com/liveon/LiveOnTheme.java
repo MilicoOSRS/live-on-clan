@@ -71,6 +71,31 @@ final class LiveOnTheme
 		return FontManager.getRunescapeBoldFont();
 	}
 
+	/** A player name that goes down to the small font, never to "...", when its column is too narrow. */
+	static final class NameLabel extends JLabel
+	{
+		private final Font full;
+
+		NameLabel(String name, Font full)
+		{
+			super(name == null ? "" : name);
+			this.full = full;
+			setFont(full);
+		}
+
+		@Override
+		public void setBounds(int x, int y, int width, int height)
+		{
+			super.setBounds(x, y, width, height);
+			if (width <= 0) return;
+			// What is not text (icon and gap) takes the same room in both fonts.
+			int needed = getPreferredSize().width - getFontMetrics(getFont()).stringWidth(getText())
+				+ getFontMetrics(full).stringWidth(getText());
+			Font fitting = needed > width ? small() : full;
+			if (!fitting.equals(getFont())) setFont(fitting);
+		}
+	}
+
 	/** Remembers the edge color a card should show once {@link #roundCard} wraps it. */
 	private static void accent(JComponent component, Color accent)
 	{

@@ -746,14 +746,14 @@ final class PbPanel extends JPanel
 			BorderFactory.createMatteBorder(0, entry.position <= 3 ? 3 : 1, 1, 0, medalColor(entry.position)),
 			BorderFactory.createEmptyBorder(5, 6, 5, 6)));
 		JLabel place = new JLabel(entry.position + "º");
-		place.setPreferredSize(new Dimension(entry.position <= 3 ? 48 : 30, 24));
+		place.setPreferredSize(new Dimension(entry.position <= 3 ? 40 : 30, 24));
 		if (entry.position <= 3)
 		{
 			place.setIcon(medalIcon(entry.position));
 			place.setIconTextGap(3);
 			place.setForeground(medalColor(entry.position));
 		}
-		JLabel player = new JLabel(entry.player_name == null ? "—" : entry.player_name);
+		JLabel player = new LiveOnTheme.NameLabel(entry.player_name == null ? "—" : entry.player_name, LiveOnTheme.regular());
 		player.setToolTipText(entry.player_name);
 		JLabel time = new JLabel(formatTime(entry.seconds), SwingConstants.RIGHT);
 		if (entry.position <= 3) time.setForeground(medalColor(entry.position));
