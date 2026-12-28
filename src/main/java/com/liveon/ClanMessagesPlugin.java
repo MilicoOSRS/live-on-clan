@@ -259,7 +259,6 @@ public class ClanMessagesPlugin extends Plugin
 	// WOM membership cache: rsn (lowercase) -> CacheEntry
 	private final java.util.Map<String, CacheEntry> womCache = new java.util.concurrent.ConcurrentHashMap<>();
 	private static final long WOM_CACHE_TTL_SECONDS = 3600; // 1 hour
-	private static final long WOM_NEGATIVE_CACHE_TTL_SECONDS = 60;
 	private static final long MEMBERSHIP_TIMEOUT_SECONDS = 10;
 	private volatile okhttp3.Call currentWomCall = null;
 	private static final int VERIFY_COOLDOWN_SECONDS = 30;
@@ -6724,12 +6723,13 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			}
 			// The clan server already keeps the member list, so opening the game does not depend on Wise Old Man.
 			// The Verify button asks Wise Old Man first, which sees a role changed minutes ago.
-			checkMembership(rsn, verificationGeneration, !manual, true);
+			checkMembership(rsn, verificationGeneration, !manual, true, false);
 		});
 	}
 
 	/** Client thread. Asks one source and, when it cannot confirm the member, the other one. */
-	private void checkMembership(String rsn, long verificationGeneration, boolean preferServer, boolean canAskOther)
+	private void checkMembership(String rsn, long verificationGeneration, boolean preferServer, boolean canAskOther,
+		boolean unknownPlayer)
 	{
 		HttpUrl base = serverBaseUrl();
 		boolean askServer = preferServer && base != null;
@@ -6764,6 +6764,8 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 			{
 				try (Response ignored = response)
 				{
+					if (!askServer && response.code() == 404)
+						throw new WomMembership.UnknownPlayerException();
 					if (!response.isSuccessful() || response.body() == null)
 						throw new IOException(source + " HTTP " + response.code());
 					String body = response.body().string();
@@ -6789,7 +6791,8 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 					if (failure != null && canAskOther)
 					{
 						log.debug("{} did not confirm the membership; asking the other source", source, failure);
-						checkMembership(rsn, verificationGeneration, !askServer, false);
+						checkMembership(rsn, verificationGeneration, !askServer, false,
+							failure instanceof WomMembership.UnknownPlayerException);
 						return;
 					}
 					if (failure != null)
@@ -6797,17 +6800,21 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 						log.debug("Membership unavailable; retaining pending drops and retrying verification", failure);
 						authenticatedPlayerName = "";
 						isStaff = false;
-						membershipRecovery.failed(System.currentTimeMillis());
+						boolean unknown = unknownPlayer || failure instanceof WomMembership.UnknownPlayerException;
+						if (unknown) membershipRecovery.unknownPlayer(System.currentTimeMillis());
+						else membershipRecovery.failed(System.currentTimeMillis());
 						if (panel != null) {
 							panel.setAuthenticated(false, false);
-							panel.setAccessMessage("Verificação temporariamente indisponível. Tentando novamente...");
+							panel.setAccessMessage(unknown
+								? "Nick não encontrado no Wise Old Man. Se você é membro e trocou de nick, atualize-o no site do Wise Old Man."
+								: "Verificação temporariamente indisponível. Tentando novamente...");
 							panel.startVerifyCooldown(VERIFY_COOLDOWN_SECONDS);
 						}
 						return;
 					}
-					long ttl = result.member ? WOM_CACHE_TTL_SECONDS : WOM_NEGATIVE_CACHE_TTL_SECONDS;
+					long ttl = result.member ? WOM_CACHE_TTL_SECONDS * 1000L : membershipRecovery.nextUnconfirmedDelay();
 					womCache.put(rsn.toLowerCase(java.util.Locale.ROOT), new CacheEntry(result.member, result.role,
-						System.currentTimeMillis() + ttl * 1000L));
+						System.currentTimeMillis() + ttl));
 					verifyToken();
 				});
 			}

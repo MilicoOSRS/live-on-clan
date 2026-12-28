@@ -1,6 +1,7 @@
 package com.liveon;
 
 import com.google.gson.Gson;
+import java.io.IOException;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
@@ -17,6 +18,15 @@ final class WomMembership
 		"moderator",
 		"administrator"
 	));
+
+	/** Wise Old Man has no player with this name (404). */
+	static final class UnknownPlayerException extends IOException
+	{
+		UnknownPlayerException()
+		{
+			super("WOM does not know this player");
+		}
+	}
 
 	private WomMembership()
 	{

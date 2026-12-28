@@ -49,6 +49,34 @@ public class MembershipRecoveryTest
         assertFalse(recovery.due(Long.MAX_VALUE));
     }
 
+    @Test public void unknownPlayerRetriesLessAndLessWithoutBeingRejected()
+    {
+        MembershipRecovery recovery = new MembershipRecovery();
+        long now = 0;
+        for (long minutes : new long[] {1, 2, 4, 8, 10, 10, 10})
+        {
+            recovery.unknownPlayer(now);
+            assertFalse(recovery.rejected());
+            assertTrue(recovery.failed());
+            assertFalse(recovery.due(now + minutes * 60000L - 1));
+            now += minutes * 60000L;
+            assertTrue(recovery.due(now));
+            recovery.begin();
+        }
+    }
+
+    @Test public void nonMemberDelayGrowsAndStartsOverForAnotherAccountOrMember()
+    {
+        MembershipRecovery recovery = new MembershipRecovery();
+        assertEquals(60000L, recovery.nextUnconfirmedDelay());
+        recovery.resolved(false, 60000L);
+        assertEquals(120000L, recovery.nextUnconfirmedDelay());
+        recovery.resolved(true, 999999L);
+        assertEquals(60000L, recovery.nextUnconfirmedDelay());
+        recovery.accountChanged();
+        assertEquals(60000L, recovery.nextUnconfirmedDelay());
+    }
+
     @Test public void repeatedFailuresRemainBoundedAndRecoverable()
     {
         MembershipRecovery recovery = new MembershipRecovery();
