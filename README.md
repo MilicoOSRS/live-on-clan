@@ -31,7 +31,10 @@ Receba avisos publicados pela staff e consulte o comunicado fixado ao entrar no 
 - **MVP EHB:** progresso mensal de Efficient Hours Bossed pelo Wise Old Man.
 - **MVP EHP:** progresso mensal de Efficient Hours Played pelo Wise Old Man.
 
-Os rankings exibem o Top 10 e reiniciam no início de cada mês.
+- **Logs:** itens novos no Collection Log durante o mês, pelo Wise Old Man.
+- **Pets:** pets conseguidos durante o mês.
+
+Os rankings exibem até 25 jogadores e reiniciam no início de cada mês. Quem lidera um MVP ganha a tag **MVP** na lista e no chat do clã, com uma cor para cada ranking: dourada para Drops, vermelha para EHB e verde-água para EHP. Logs e Pets dão as tags **LOG** e **PET**.
 
 ## Rankings de PBs
 

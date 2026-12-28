@@ -55,63 +55,71 @@ final class MvpPanel extends JPanel
 	private static final Color MOVE_DOWN = new Color(224, 108, 117);
 	/** Rows shown per MVP ranking; older servers send ten and the panel shows what it gets. */
 	static final int TOP_SIZE = 25;
+	/** Where the names start in the ranking rows. Only there the details need their own right margin; cards have one. */
+	private static final int ROW_DETAILS_INDENT = 58;
+	private static final int TAB_ICON = 16;
+	private static final int TAB_WIDTH = 18;
+	private static final int TAB_HEIGHT = 24;
+	/** What the tab pane adds on both sides of each tab button. */
+	private static final int TAB_PADDING = 17;
+	private static final int LEADER_ICON = 22;
 	private static final Font META_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
 	private static final Icon IRONMAN_ICON = officialIronIcon("ironman.png");
 	private static final Icon HARDCORE_IRONMAN_ICON = officialIronIcon("hardcore_ironman.png");
 	private static final Icon ULTIMATE_IRONMAN_ICON = officialIronIcon("ultimate_ironman.png");
+	private final java.util.Map<MvpCategory, BufferedImage> icons = new java.util.EnumMap<>(MvpCategory.class);
+	private Runnable updateTabs;
 	private final JPanel dropEntries = new WidthTrackingPanel();
 	private final JLabel monthTotalLabel = new JLabel();
-	private final JPanel ehbEntries = new WidthTrackingPanel();
-	private final JPanel ehpEntries = new WidthTrackingPanel();
+	/** EHB, EHP, Logs and Pets share one layout: a list, a pinned own row and the last data of each. */
+	private final java.util.Map<MvpCategory, JPanel> gainEntries = new java.util.EnumMap<>(MvpCategory.class);
+	private final java.util.Map<MvpCategory, JPanel> gainOwnPositions = new java.util.EnumMap<>(MvpCategory.class);
+	private final java.util.Map<MvpCategory, MvpEfficiencyRanking> liveGains = new java.util.EnumMap<>(MvpCategory.class);
+	private final java.util.Map<MvpCategory, String> expandedGains = new java.util.EnumMap<>(MvpCategory.class);
 	private final JPanel dropOwnPosition = new JPanel();
-	private final JPanel ehbOwnPosition = new JPanel();
-	private final JPanel ehpOwnPosition = new JPanel();
 	private final JPanel participationNotice = new JPanel(new BorderLayout());
 	private List<MvpDropEntry> liveRanking = Collections.emptyList();
 	private MvpDropEntry liveOwnDrop;
-	private List<MvpEfficiencyEntry> liveEhbRanking = Collections.emptyList();
-	private List<MvpEfficiencyEntry> liveEhpRanking = Collections.emptyList();
-	private MvpEfficiencyEntry liveOwnEhb;
-	private MvpEfficiencyEntry liveOwnEhp;
 	private String dropDataMonth;
 	private String ownPlayerName = "";
 	private boolean dropsReceived;
-	private boolean efficiencyReceived;
 	private String efficiencyDataMonth;
 	private String expandedDropPlayer;
-	private String expandedEhbPlayer;
-	private String expandedEhpPlayer;
 	private final Properties positionCache = new Properties();
 	private boolean positionCacheLoaded;
 	private boolean positionCacheDirty;
 	private String positionCacheMonth;
 
-	MvpPanel(net.runelite.client.util.AsyncBufferedImage dropIcon)
+	MvpPanel()
 	{
 		setLayout(new BorderLayout());
+		icons.put(MvpCategory.EHB, ImageUtil.loadImageResource(HiscorePlugin.class, "/skill_icons/combat.png"));
+		icons.put(MvpCategory.EHP, ImageUtil.loadImageResource(HiscorePlugin.class, "/skill_icons/overall.png"));
 		JTabbedPane sections = new JTabbedPane();
 		sections.addTab("Drops", createDropsSection());
-		sections.addTab("EHB", createEfficiencySection("TOP " + TOP_SIZE + " • MVP EHB", ehbEntries, ehbOwnPosition));
-		sections.addTab("EHP", createEfficiencySection("TOP " + TOP_SIZE + " • MVP EHP", ehpEntries, ehpOwnPosition));
-		configureSectionTabs(sections, dropIcon);
+		sections.addTab("EHB", createRankingSection(MvpCategory.EHB, "horas de boss"));
+		sections.addTab("EHP", createRankingSection(MvpCategory.EHP, "horas de skill"));
+		sections.addTab("Logs", createRankingSection(MvpCategory.LOGS, "itens novos no log"));
+		sections.addTab("Pets", createRankingSection(MvpCategory.PETS, "pets novos"));
+		configureSectionTabs(sections);
 		add(sections, BorderLayout.CENTER);
 		renderDropRanking(Collections.emptyList(), null);
 	}
 
-	private static void configureSectionTabs(JTabbedPane sections, net.runelite.client.util.AsyncBufferedImage dropIcon)
+	/**
+	 * Five names do not fit the sidebar: only the open tab shows its name, the others keep the icon and a tooltip.
+	 * The icons have a fixed width and the open tab takes the rest, so the strip is always as wide as the panel.
+	 */
+	private void configureSectionTabs(JTabbedPane sections)
 	{
 		sections.setTabLayoutPolicy(JTabbedPane.SCROLL_TAB_LAYOUT);
 		LiveOnTheme.styleTabs(sections, LiveOnTheme.ORANGE);
-		String[] titles = {"Drops", "EHB", "EHP"};
-		String[] icons = {"drop", "hammer", "bars"};
-		for (int index = 0; index < titles.length; index++)
+		MvpCategory[] categories = MvpCategory.values();
+		for (int index = 0; index < categories.length; index++)
 		{
-			JButton label = new JButton(titles[index], sectionIcon(icons[index]));
-			if (index == 0 && dropIcon != null)
-			{
-				dropIcon.onLoaded(() -> SwingUtilities.invokeLater(() -> label.setIcon(
-					new ImageIcon(ImageUtil.resizeImage(dropIcon, 14, 14)))));
-			}
+			JButton label = new JButton();
+			label.setToolTipText(categories[index].title);
+			label.getAccessibleContext().setAccessibleName(categories[index].title);
 			label.setIconTextGap(3);
 			label.setContentAreaFilled(false);
 			label.setFocusPainted(false);
@@ -121,53 +129,70 @@ final class MvpPanel extends JPanel
 			label.addActionListener(event -> sections.setSelectedIndex(tabIndex));
 			sections.setTabComponentAt(index, label);
 		}
-		Runnable update = () ->
+		updateTabs = () ->
 		{
 			for (int index = 0; index < sections.getTabCount(); index++)
 			{
 				JButton label = (JButton) sections.getTabComponentAt(index);
 				boolean selected = index == sections.getSelectedIndex();
 				// The tab pane paints the rounded highlight and underline; the button only text.
-				LiveOnTheme.styleTabButton(label, selected, LiveOnTheme.ORANGE);
+				LiveOnTheme.styleTabButton(label, selected, categories[index].color);
+				label.setBorder(BorderFactory.createEmptyBorder());
+				int available = sections.getWidth() > 0 ? sections.getWidth() : net.runelite.client.ui.PluginPanel.PANEL_WIDTH - 10;
+				label.setPreferredSize(new Dimension(selected
+					? available - (categories.length - 1) * (TAB_WIDTH + TAB_PADDING) - TAB_PADDING : TAB_WIDTH, TAB_HEIGHT));
+				label.setText(selected ? categories[index].title : "");
+				label.setIcon(gameIcon(icons.get(categories[index]), TAB_ICON, !selected));
 			}
+			sections.revalidate();
 		};
-		sections.addChangeListener(event -> update.run());
-		update.run();
+		sections.addChangeListener(event -> updateTabs.run());
+		sections.addComponentListener(new java.awt.event.ComponentAdapter()
+		{
+			@Override public void componentResized(java.awt.event.ComponentEvent event) { updateTabs.run(); }
+		});
+		updateTabs.run();
 	}
 
-	private static final int ICON_SIZE = 14;
-	private static final int ICON_SUPERSAMPLE = 4;
-
-	private static javax.swing.Icon sectionIcon(String type)
+	/** Shows the game's own picture of a ranking; item pictures only exist once the game cache is loaded. */
+	void setIcon(MvpCategory category, BufferedImage image)
 	{
-		int scaled = ICON_SIZE * ICON_SUPERSAMPLE;
-		java.awt.image.BufferedImage image = new java.awt.image.BufferedImage(scaled, scaled, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-		java.awt.Graphics2D graphics = image.createGraphics();
-		graphics.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-		graphics.setRenderingHint(java.awt.RenderingHints.KEY_STROKE_CONTROL, java.awt.RenderingHints.VALUE_STROKE_PURE);
-		graphics.scale(ICON_SUPERSAMPLE, ICON_SUPERSAMPLE);
-		graphics.setColor(new Color(220, 170, 45));
-		graphics.setStroke(new java.awt.BasicStroke(1.5f, java.awt.BasicStroke.CAP_ROUND, java.awt.BasicStroke.JOIN_ROUND));
-		if ("drop".equals(type))
+		SwingUtilities.invokeLater(() ->
 		{
-			graphics.fillOval(3, 4, 8, 6);
-			graphics.drawOval(3, 2, 8, 6);
-		}
-		else if ("hammer".equals(type))
+			icons.put(category, image);
+			updateTabs.run();
+			for (MvpCategory gains : gainEntries.keySet()) renderGains(gains);
+		});
+	}
+
+	/** The picture without its empty margins, centered in a square; tabs that are not open show it faded. */
+	private static Icon gameIcon(BufferedImage image, int size, boolean faded)
+	{
+		if (image == null) return null;
+		int left = image.getWidth(), top = image.getHeight(), right = -1, bottom = -1;
+		for (int y = 0; y < image.getHeight(); y++)
 		{
-			graphics.drawLine(3, 12, 10, 5);
-			graphics.drawLine(7, 2, 12, 7);
-			graphics.drawLine(8, 1, 13, 6);
+			for (int x = 0; x < image.getWidth(); x++)
+			{
+				if (image.getRGB(x, y) >>> 24 == 0) continue;
+				left = Math.min(left, x);
+				right = Math.max(right, x);
+				top = Math.min(top, y);
+				bottom = Math.max(bottom, y);
+			}
 		}
-		else
-		{
-			graphics.fillRect(2, 7, 2, 5);
-			graphics.fillRect(6, 3, 2, 9);
-			graphics.fillRect(10, 5, 2, 7);
-		}
+		if (right < 0) return null;
+		BufferedImage picture = image.getSubimage(left, top, right - left + 1, bottom - top + 1);
+		double scale = Math.min(1d, size / (double) Math.max(picture.getWidth(), picture.getHeight()));
+		int width = Math.max(1, (int) Math.round(picture.getWidth() * scale));
+		int height = Math.max(1, (int) Math.round(picture.getHeight() * scale));
+		BufferedImage square = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+		Graphics2D graphics = square.createGraphics();
+		if (faded) graphics.setComposite(java.awt.AlphaComposite.getInstance(java.awt.AlphaComposite.SRC_OVER, 0.55f));
+		graphics.drawImage(scale == 1d ? picture : ImageUtil.resizeImage(picture, width, height),
+			(size - width) / 2, (size - height) / 2, null);
 		graphics.dispose();
-		java.awt.Image downscaled = image.getScaledInstance(ICON_SIZE, ICON_SIZE, java.awt.Image.SCALE_AREA_AVERAGING);
-		return new javax.swing.ImageIcon(downscaled);
+		return new ImageIcon(square);
 	}
 
 	private JPanel createDropsSection()
@@ -184,13 +209,10 @@ final class MvpPanel extends JPanel
 		dropEntries.setLayout(new BoxLayout(dropEntries, BoxLayout.Y_AXIS));
 		dropEntries.setBackground(PANEL_BACKGROUND);
 		dropEntries.setBorder(BorderFactory.createEmptyBorder(8, 7, 10, 7));
-		JScrollPane rankingScrollPane = new JScrollPane(dropEntries);
-		rankingScrollPane.setBorder(null);
+		JScrollPane rankingScrollPane = ClanMessagesPanel.pageScroll(dropEntries);
 		rankingScrollPane.getViewport().setBackground(PANEL_BACKGROUND);
-		rankingScrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		rankingScrollPane.getVerticalScrollBar().setUnitIncrement(12);
 		section.add(rankingScrollPane, BorderLayout.CENTER);
-		configureOwnPositionFooter(dropOwnPosition);
+		configureOwnPositionFooter(dropOwnPosition, rankingScrollPane.getVerticalScrollBar().getPreferredSize().width);
 		section.add(dropOwnPosition, BorderLayout.SOUTH);
 		return section;
 	}
@@ -243,47 +265,44 @@ final class MvpPanel extends JPanel
 		return name.substring(0, 1).toUpperCase(new Locale("pt", "BR")) + name.substring(1);
 	}
 
-	private static JPanel createEfficiencySection(String titleText, JPanel entries, JPanel ownPosition)
+	private JPanel createRankingSection(MvpCategory category, String description)
 	{
+		JPanel entries = new WidthTrackingPanel();
+		JPanel ownPosition = new JPanel();
+		gainEntries.put(category, entries);
+		gainOwnPositions.put(category, ownPosition);
 		JPanel section = new JPanel(new BorderLayout());
 		section.setBackground(PANEL_BACKGROUND);
-		String category = titleText.endsWith("EHP") ? "EHP" : "EHB";
-		section.add(createEfficiencyHeader(category), BorderLayout.NORTH);
+		section.add(createRankingHeader(description), BorderLayout.NORTH);
 		entries.setLayout(new BoxLayout(entries, BoxLayout.Y_AXIS));
 		entries.setBackground(PANEL_BACKGROUND);
 		entries.setBorder(BorderFactory.createEmptyBorder(8, 7, 10, 7));
-		JScrollPane scrollPane = new JScrollPane(entries);
-		scrollPane.setBorder(null);
+		JScrollPane scrollPane = ClanMessagesPanel.pageScroll(entries);
 		scrollPane.getViewport().setBackground(PANEL_BACKGROUND);
-		scrollPane.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		scrollPane.getVerticalScrollBar().setUnitIncrement(12);
 		section.add(scrollPane, BorderLayout.CENTER);
-		configureOwnPositionFooter(ownPosition);
+		configureOwnPositionFooter(ownPosition, scrollPane.getVerticalScrollBar().getPreferredSize().width);
 		section.add(ownPosition, BorderLayout.SOUTH);
 		return section;
 	}
 
-	private static void configureOwnPositionFooter(JPanel footer)
+	/** The scroll bar always keeps its place in the list, so the footer leaves the same room and both end together. */
+	private static void configureOwnPositionFooter(JPanel footer, int scrollBarWidth)
 	{
 		footer.setLayout(new BoxLayout(footer, BoxLayout.Y_AXIS));
 		footer.setBackground(PANEL_BACKGROUND);
-		footer.setBorder(BorderFactory.createEmptyBorder(0, 7, 8, 7));
+		footer.setBorder(BorderFactory.createEmptyBorder(0, 7, 8, 7 + scrollBarWidth));
 		footer.setVisible(false);
 	}
 
-	private static JPanel createEfficiencyHeader(String category)
+	private static JPanel createRankingHeader(String description)
 	{
 		JPanel header = new JPanel(new BorderLayout(6, 0));
 		header.setBackground(PANEL_BACKGROUND);
 		header.setBorder(BorderFactory.createEmptyBorder(10, 11, 4, 11));
-		JLabel meta = new JLabel(monthName() + " · ganhos no WOM");
+		JLabel meta = new JLabel(monthName() + " · " + description);
 		meta.setForeground(LiveOnTheme.TEXT_MUTED);
 		meta.setFont(LiveOnTheme.small());
-		JLabel unit = new JLabel(category);
-		unit.setForeground(LiveOnTheme.TEXT_MUTED);
-		unit.setFont(LiveOnTheme.small());
 		header.add(meta, BorderLayout.CENTER);
-		header.add(unit, BorderLayout.EAST);
 		return header;
 	}
 
@@ -370,97 +389,136 @@ final class MvpPanel extends JPanel
 	synchronized void updateEfficiencyRankings(List<MvpEfficiencyEntry> ehb, MvpEfficiencyEntry ownEhb,
 		List<MvpEfficiencyEntry> ehp, MvpEfficiencyEntry ownEhp)
 	{
-		List<MvpEfficiencyEntry> updatedEhb = ehb == null
-			? Collections.emptyList() : new ArrayList<>(ehb);
-		List<MvpEfficiencyEntry> updatedEhp = ehp == null
-			? Collections.emptyList() : new ArrayList<>(ehp);
-		efficiencyReceived = true;
 		String month = clanMonth().toString();
-		if (month.equals(efficiencyDataMonth) && updatedEhb.equals(liveEhbRanking)
-			&& updatedEhp.equals(liveEhpRanking) && Objects.equals(ownEhb, liveOwnEhb)
-			&& Objects.equals(ownEhp, liveOwnEhp)) return;
+		boolean newMonth = !month.equals(efficiencyDataMonth);
 		efficiencyDataMonth = month;
-		liveEhbRanking = updatedEhb;
-		liveEhpRanking = updatedEhp;
-		liveOwnEhb = ownEhb;
-		liveOwnEhp = ownEhp;
-		applyEfficiencyPositionChanges("ehb", liveEhbRanking, ownEhb);
-		applyEfficiencyPositionChanges("ehp", liveEhpRanking, ownEhp);
-		renderEfficiencyRanking(ehbEntries, liveEhbRanking, ownEhb, "EHB");
-		renderEfficiencyRanking(ehpEntries, liveEhpRanking, ownEhp, "EHP");
+		updateGains(MvpCategory.EHB, ranking(ehb, ownEhb), newMonth);
+		updateGains(MvpCategory.EHP, ranking(ehp, ownEhp), newMonth);
 	}
 
-	private void renderEfficiencyRanking(JPanel target, List<MvpEfficiencyEntry> ranking,
-		MvpEfficiencyEntry own, String metricType)
+	/** New log slots and pets of the month. A null ranking is one the server does not know (yet, or because it is older). */
+	synchronized void updateCollections(MvpEfficiencyRanking logs, MvpEfficiencyRanking pets)
 	{
-		List<MvpEfficiencyEntry> top = ranking == null
-			? Collections.emptyList()
-			: ranking.subList(0, Math.min(TOP_SIZE, ranking.size()));
-		SwingUtilities.invokeLater(() ->
+		updateGains(MvpCategory.LOGS, logs, false);
+		updateGains(MvpCategory.PETS, pets, false);
+	}
+
+	private static MvpEfficiencyRanking ranking(List<MvpEfficiencyEntry> entries, MvpEfficiencyEntry own)
+	{
+		MvpEfficiencyRanking ranking = new MvpEfficiencyRanking();
+		ranking.ranking = entries == null ? new MvpEfficiencyEntry[0] : entries.toArray(new MvpEfficiencyEntry[0]);
+		ranking.own = own;
+		return ranking;
+	}
+
+	private void updateGains(MvpCategory category, MvpEfficiencyRanking data, boolean force)
+	{
+		if (!force && liveGains.containsKey(category) && sameRanking(data, liveGains.get(category))) return;
+		liveGains.put(category, data);
+		if (data != null && data.ranking != null)
 		{
-			target.removeAll();
-			if (top.isEmpty())
-			{
-				JLabel empty = new JLabel("Nenhum ganho mensal disponível no WOM.", SwingConstants.CENTER);
-				empty.setForeground(LiveOnTheme.TEXT_MUTED);
-				empty.setBorder(BorderFactory.createEmptyBorder(24, 4, 4, 4));
-				target.add(empty);
-			}
-			else
-			{
-				double leaderValue = Math.max(0.0001d, top.get(0).getGained());
-				target.add(createEfficiencyLeader(top.get(0), top.size() > 1 ? top.get(1) : null, metricType));
-				if (top.size() > 1)
-				{
-					target.add(dropSectionLabel("Ranking"));
-					JPanel list = new JPanel();
-					list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
-					list.setBackground(LiveOnTheme.CARD);
-					list.setAlignmentX(Component.LEFT_ALIGNMENT);
-					LiveOnTheme.roundCard(list, new java.awt.Insets(3, 3, 3, 3));
-					for (int index = 1; index < top.size(); index++)
-					{
-						list.add(createEfficiencyRow(index + 1, top.get(index), leaderValue, metricType));
-					}
-					target.add(list);
-				}
-			}
-			JPanel footer = "EHB".equals(metricType) ? ehbOwnPosition : ehpOwnPosition;
-			renderOwnEfficiencyFooter(footer, own, metricType);
-			target.revalidate();
-			target.repaint();
-		});
+			applyEfficiencyPositionChanges(category.name().toLowerCase(Locale.ROOT), java.util.Arrays.asList(data.ranking),
+				data.own);
+		}
+		renderGains(category);
 	}
 
-	private JPanel createEfficiencyLeader(MvpEfficiencyEntry entry, MvpEfficiencyEntry second, String metricType)
+	private static boolean sameRanking(MvpEfficiencyRanking first, MvpEfficiencyRanking second)
 	{
-		boolean expanded = isEfficiencyExpanded(entry, metricType);
+		if (first == null || second == null) return first == second;
+		return java.util.Arrays.equals(first.ranking, second.ranking) && Objects.equals(first.own, second.own);
+	}
+
+	/** Nothing to draw before the first answer. */
+	private synchronized void renderGains(MvpCategory category)
+	{
+		if (!liveGains.containsKey(category)) return;
+		MvpEfficiencyRanking data = liveGains.get(category);
+		SwingUtilities.invokeLater(() -> drawGains(category, data));
+	}
+
+	private void drawGains(MvpCategory category, MvpEfficiencyRanking data)
+	{
+		JPanel target = gainEntries.get(category);
+		boolean known = data != null && data.ranking != null;
+		target.removeAll();
+		if (!known || data.ranking.length == 0)
+		{
+			JLabel empty = new JLabel(known ? emptyText(category) : "Ranking ainda não disponível.", SwingConstants.CENTER);
+			empty.setForeground(LiveOnTheme.TEXT_MUTED);
+			empty.setBorder(BorderFactory.createEmptyBorder(24, 4, 4, 4));
+			target.add(empty);
+		}
+		else
+		{
+			MvpEfficiencyEntry[] top = data.ranking;
+			double leaderValue = Math.max(0.0001d, top[0].getGained());
+			target.add(createEfficiencyLeader(top[0], top.length > 1 ? top[1] : null, category));
+			if (top.length > 1)
+			{
+				target.add(dropSectionLabel("Ranking"));
+				JPanel list = new JPanel();
+				list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+				list.setBackground(LiveOnTheme.CARD);
+				list.setAlignmentX(Component.LEFT_ALIGNMENT);
+				LiveOnTheme.roundCard(list, new java.awt.Insets(3, 3, 3, 3));
+				for (int index = 1; index < Math.min(TOP_SIZE, top.length); index++)
+				{
+					list.add(createEfficiencyRow(index + 1, top[index], leaderValue, category));
+				}
+				target.add(list);
+			}
+		}
+		renderOwnEfficiencyFooter(gainOwnPositions.get(category), known, known ? data.own : null, category);
+		target.revalidate();
+		target.repaint();
+	}
+
+	private static String emptyText(MvpCategory category)
+	{
+		switch (category)
+		{
+			case LOGS: return "Nenhum item novo este mês ainda.";
+			case PETS: return "Nenhum pet este mês ainda.";
+			default: return "Nenhum ganho mensal disponível no WOM.";
+		}
+	}
+
+	/** Hours for EHB and EHP, plain counts for logs and pets. */
+	private static String formatGain(MvpCategory category, double value)
+	{
+		return category.isMvp() ? formatHours(value) : String.format(Locale.ROOT, "%,d", Math.round(value));
+	}
+
+	private JPanel createEfficiencyLeader(MvpEfficiencyEntry entry, MvpEfficiencyEntry second, MvpCategory category)
+	{
+		boolean expanded = isEfficiencyExpanded(entry, category);
 		double lead = second == null ? 0 : entry.getGained() - second.getGained();
-		JPanel card = createLeaderCard(entry.getPlayerName(), entry.getAccountType(), entry.getPositionChange(),
-			formatHours(entry.getGained()), lead > 0 ? "+" + formatHours(lead) + " à frente" : null);
+		JPanel card = createLeaderCard(category, entry.getPlayerName(), entry.getAccountType(),
+			entry.getPositionChange(), formatGain(category, entry.getGained()), lead > 0 ? "+" + formatGain(category, lead) + " à frente" : null);
 		if (expanded)
 		{
-			card.add(createEfficiencyDetails(entry, metricType, LiveOnTheme.GOLD_SOFT, 26), BorderLayout.CENTER);
+			card.add(createEfficiencyDetails(entry, category, card.getBackground(), LEADER_ICON + 8), BorderLayout.CENTER);
 		}
-		makeEfficiencyGroupClickable(card, entry, metricType, efficiencyHint(metricType, expanded, false));
-		LiveOnTheme.roundCard(card, GOLD, new java.awt.Insets(9, 8, 9, 10));
+		makeClickable(card, () -> toggleEfficiencyExpansion(entry.getPlayerName(), category), efficiencyHint(category, expanded, false));
+		LiveOnTheme.roundCard(card, category.isMvp() ? GOLD : category.color, new java.awt.Insets(9, 8, 9, 10));
 		return card;
 	}
 
-	private JPanel createEfficiencyRow(int position, MvpEfficiencyEntry entry, double leaderValue, String metricType)
+	private JPanel createEfficiencyRow(int position, MvpEfficiencyEntry entry, double leaderValue, MvpCategory category)
 	{
-		boolean expanded = isEfficiencyExpanded(entry, metricType);
+		boolean expanded = isEfficiencyExpanded(entry, category);
 		DropRow row = new DropRow(Math.min(1d, entry.getGained() / leaderValue), expanded);
 		row.add(createRankingSummary(position, entry.getPlayerName(), entry.getAccountType(),
-			entry.getPositionChange(), formatHours(entry.getGained()), placeColor(position), LiveOnTheme.TEXT),
+			entry.getPositionChange(), formatGain(category, entry.getGained()), placeColor(position), LiveOnTheme.TEXT),
 			BorderLayout.NORTH);
 		if (expanded)
 		{
-			JPanel details = createEfficiencyDetails(entry, metricType, LiveOnTheme.CARD_HOVER, 55);
+			JPanel details = createEfficiencyDetails(entry, category, LiveOnTheme.CARD_HOVER, ROW_DETAILS_INDENT);
 			details.setOpaque(false);
 			row.add(details, BorderLayout.CENTER);
 		}
-		makeEfficiencyGroupClickable(row, entry, metricType, efficiencyHint(metricType, expanded, false));
+		makeClickable(row, () -> toggleEfficiencyExpansion(entry.getPlayerName(), category), efficiencyHint(category, expanded, false));
 		addHoverHighlight(row, row);
 		return row;
 	}
@@ -489,13 +547,19 @@ final class MvpPanel extends JPanel
 		return holder;
 	}
 
-	private static JPanel createEfficiencyDetails(MvpEfficiencyEntry entry, String metricType,
+	private static JPanel createEfficiencyDetails(MvpEfficiencyEntry entry, MvpCategory category,
 		Color background, int leftPadding)
 	{
 		JPanel details = new JPanel();
 		details.setLayout(new BoxLayout(details, BoxLayout.Y_AXIS));
 		details.setBackground(background);
-		details.setBorder(BorderFactory.createEmptyBorder(5, leftPadding, 8, 10));
+		details.setBorder(BorderFactory.createEmptyBorder(6, leftPadding, 8, leftPadding == ROW_DETAILS_INDENT ? 7 : 0));
+		if (!category.isMvp())
+		{
+			// Only the count is known for logs and pets; the profile lists which ones.
+			details.add(createProfileLink(entry.getPlayerName()));
+			return details;
+		}
 		// Gains under 0.05h would show as "+0.0h"; drop them so a tiny month reads the same as an empty one.
 		List<MvpEfficiencyContribution> shown = new ArrayList<>();
 		if (entry.getBreakdown() != null)
@@ -520,17 +584,17 @@ final class MvpPanel extends JPanel
 			JPanel line = new JPanel(new BorderLayout(4, 0));
 			line.setOpaque(false);
 			String label = metricLabel(contribution.getMetric());
-			JLabel activity = new JLabel(label);
-			activity.setToolTipText(contribution.getMetric());
-			activity.setFont(META_FONT);
-			activity.setForeground(new Color(215, 215, 215));
 			JLabel hours = new JLabel(String.format(Locale.ROOT, "+%.1fh", contribution.getGained()));
 			hours.setFont(META_FONT);
 			hours.setForeground(LiveOnTheme.GREEN);
+			JLabel activity = new JLabel(wrapped(label, detailsWidth(leftPadding) - hours.getPreferredSize().width - 4));
+			activity.setToolTipText(contribution.getMetric());
+			activity.setFont(META_FONT);
+			activity.setForeground(new Color(215, 215, 215));
 			line.add(activity, BorderLayout.CENTER);
 			line.add(hours, BorderLayout.EAST);
 			line.setAlignmentX(Component.LEFT_ALIGNMENT);
-			line.setMaximumSize(new Dimension(Integer.MAX_VALUE, 16));
+			line.setMaximumSize(new Dimension(Integer.MAX_VALUE, line.getPreferredSize().height));
 			details.add(line);
 		}
 		details.add(javax.swing.Box.createVerticalStrut(6));
@@ -538,63 +602,21 @@ final class MvpPanel extends JPanel
 		return details;
 	}
 
-	private boolean isEfficiencyExpanded(MvpEfficiencyEntry entry, String metricType)
+	private boolean isEfficiencyExpanded(MvpEfficiencyEntry entry, MvpCategory category)
 	{
-		return isEfficiencyExpanded(entry.getPlayerName(), metricType);
+		return isEfficiencyExpanded(entry.getPlayerName(), category);
 	}
 
-	boolean isEfficiencyExpanded(String playerName, String metricType)
+	boolean isEfficiencyExpanded(String playerName, MvpCategory category)
 	{
-		String selected = "EHB".equals(metricType) ? expandedEhbPlayer : expandedEhpPlayer;
-		return normalizePlayer(playerName).equals(selected);
+		return normalizePlayer(playerName).equals(expandedGains.get(category));
 	}
 
-	void toggleEfficiencyExpansion(String playerName, String metricType)
+	void toggleEfficiencyExpansion(String playerName, MvpCategory category)
 	{
 		String player = normalizePlayer(playerName);
-		if ("EHB".equals(metricType))
-		{
-			expandedEhbPlayer = player.equals(expandedEhbPlayer) ? null : player;
-			renderEfficiencyRanking(ehbEntries, liveEhbRanking, liveOwnEhb, "EHB");
-		}
-		else
-		{
-			expandedEhpPlayer = player.equals(expandedEhpPlayer) ? null : player;
-			renderEfficiencyRanking(ehpEntries, liveEhpRanking, liveOwnEhp, "EHP");
-		}
-	}
-
-	private void makeEfficiencyGroupClickable(Component component, MvpEfficiencyEntry entry, String metricType,
-		String hint)
-	{
-		if (component instanceof javax.swing.JComponent
-			&& Boolean.TRUE.equals(((javax.swing.JComponent) component).getClientProperty(NO_TOGGLE)))
-		{
-			return;
-		}
-		if (component instanceof javax.swing.JComponent)
-		{
-			javax.swing.JComponent clickable = (javax.swing.JComponent) component;
-			clickable.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-			if (clickable.getToolTipText() == null)
-			{
-				clickable.setToolTipText(hint);
-			}
-			clickable.addMouseListener(new MouseAdapter()
-			{
-				@Override public void mouseClicked(MouseEvent event)
-				{
-					toggleEfficiencyExpansion(entry.getPlayerName(), metricType);
-				}
-			});
-		}
-		if (component instanceof java.awt.Container)
-		{
-			for (Component child : ((java.awt.Container) component).getComponents())
-			{
-				makeEfficiencyGroupClickable(child, entry, metricType, hint);
-			}
-		}
+		if (!expandedGains.remove(category, player)) expandedGains.put(category, player);
+		renderGains(category);
 	}
 
 	private static String metricLabel(String metric)
@@ -611,17 +633,17 @@ final class MvpPanel extends JPanel
 			if (label.length() > 0) label.append(' ');
 			label.append(Character.toUpperCase(word.charAt(0))).append(word.substring(1));
 		}
-		return shortName(label.toString(), 20);
+		return label.toString();
 	}
 
-	private JPanel createOwnEfficiencyRow(MvpEfficiencyEntry entry, String metricType)
+	private JPanel createOwnEfficiencyRow(MvpEfficiencyEntry entry, MvpCategory category)
 	{
 		JPanel card = createOwnCard(createRankingSummary(entry.getPosition(), entry.getPlayerName(),
-			entry.getAccountType(), entry.getPositionChange(), formatHours(entry.getGained()),
+			entry.getAccountType(), entry.getPositionChange(), formatGain(category, entry.getGained()),
 			LiveOnTheme.GREEN, LiveOnTheme.GREEN));
-		if (isEfficiencyExpanded(entry, metricType))
+		if (isEfficiencyExpanded(entry, category))
 		{
-			JPanel details = createEfficiencyDetails(entry, metricType, LiveOnTheme.GREEN_SOFT,
+			JPanel details = createEfficiencyDetails(entry, category, LiveOnTheme.GREEN_SOFT,
 				37 + placeWidth(entry.getPosition()));
 			if (entry.getTotal() != null)
 			{
@@ -630,9 +652,9 @@ final class MvpPanel extends JPanel
 			}
 			card.add(details, BorderLayout.CENTER);
 		}
-		makeEfficiencyGroupClickable(card, entry, metricType,
-			efficiencyHint(metricType, isEfficiencyExpanded(entry, metricType), true));
-		LiveOnTheme.roundCard(card, LiveOnTheme.GREEN, new java.awt.Insets(7, 3, 7, 8));
+		makeClickable(card, () -> toggleEfficiencyExpansion(entry.getPlayerName(), category),
+			efficiencyHint(category, isEfficiencyExpanded(entry, category), true));
+		LiveOnTheme.roundCard(card, LiveOnTheme.GREEN, new java.awt.Insets(7, 3, 7, 10));
 		return card;
 	}
 
@@ -664,8 +686,8 @@ final class MvpPanel extends JPanel
 			card.add(createInlineDropDetails(entry, LiveOnTheme.GREEN_SOFT,
 				37 + placeWidth(entry.getPosition())), BorderLayout.CENTER);
 		}
-		makeDropGroupClickable(card, entry, dropHint(isDropExpanded(entry.getPlayerName()), true));
-		LiveOnTheme.roundCard(card, LiveOnTheme.GREEN, new java.awt.Insets(7, 3, 7, 8));
+		makeClickable(card, () -> toggleDropExpansion(entry.getPlayerName()), dropHint(isDropExpanded(entry.getPlayerName()), true));
+		LiveOnTheme.roundCard(card, LiveOnTheme.GREEN, new java.awt.Insets(7, 3, 7, 10));
 		return card;
 	}
 
@@ -674,7 +696,7 @@ final class MvpPanel extends JPanel
 	{
 		JPanel summary = createRankingSummary(0, ownPlayerName, null, 0, zeroText, LiveOnTheme.GREEN, LiveOnTheme.GREEN);
 		JPanel card = createOwnCard(summary);
-		LiveOnTheme.roundCard(card, LiveOnTheme.GREEN, new java.awt.Insets(7, 3, 7, 8));
+		LiveOnTheme.roundCard(card, LiveOnTheme.GREEN, new java.awt.Insets(7, 3, 7, 10));
 		return card;
 	}
 
@@ -684,13 +706,13 @@ final class MvpPanel extends JPanel
 		if (name.equals(ownPlayerName)) return;
 		ownPlayerName = name;
 		renderDropRanking(liveRanking, liveOwnDrop);
-		renderEfficiencyRanking(ehbEntries, liveEhbRanking, liveOwnEhb, "EHB");
-		renderEfficiencyRanking(ehpEntries, liveEhpRanking, liveOwnEhp, "EHP");
+		for (MvpCategory category : gainEntries.keySet()) renderGains(category);
 	}
 
 	private static JPanel createOwnCard(JPanel summary)
 	{
-		summary.setBorder(BorderFactory.createEmptyBorder(0, 4, 0, 0));
+		// With the green stripe and the card margins, the columns line up with the ranking rows above.
+		summary.setBorder(BorderFactory.createEmptyBorder(0, 1, 0, 0));
 		JPanel card = new JPanel(new BorderLayout());
 		card.setBackground(LiveOnTheme.GREEN_SOFT);
 		card.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -714,17 +736,17 @@ final class MvpPanel extends JPanel
 		dropOwnPosition.repaint();
 	}
 
-	private void renderOwnEfficiencyFooter(JPanel footer, MvpEfficiencyEntry own, String metricType)
+	private void renderOwnEfficiencyFooter(JPanel footer, boolean known, MvpEfficiencyEntry own, MvpCategory category)
 	{
 		footer.removeAll();
 		// Newer servers also send "own" for players with no gain this month (position 0); older ones
 		// send null, so fall back to a zero row once the rankings have arrived.
-		boolean placeholder = own == null && efficiencyReceived && !ownPlayerName.isEmpty();
+		boolean placeholder = own == null && known && !ownPlayerName.isEmpty();
 		boolean visible = placeholder || own != null;
 		if (visible)
 		{
 			footer.add(dropSectionLabel("Sua posição"));
-			footer.add(own != null ? createOwnEfficiencyRow(own, metricType) : createOwnPlaceholder(formatHours(0)));
+			footer.add(own != null ? createOwnEfficiencyRow(own, category) : createOwnPlaceholder(formatGain(category, 0)));
 		}
 		footer.setVisible(visible);
 		footer.revalidate();
@@ -839,12 +861,6 @@ final class MvpPanel extends JPanel
 		catch (NumberFormatException ignored) { return 0; }
 	}
 
-	private static String shortName(String value, int length)
-	{
-		if (value == null) return "";
-		return value.length() <= length ? value : value.substring(0, Math.max(1, length - 1)) + "…";
-	}
-
 	/** Keeps ranking cards pinned to the sidebar width instead of their text width. */
 	private static final class WidthTrackingPanel extends JPanel implements Scrollable
 	{
@@ -883,35 +899,46 @@ final class MvpPanel extends JPanel
 	{
 		boolean expanded = isDropExpanded(entry.getPlayerName());
 		long lead = second == null ? 0 : entry.getTotalValue() - second.getTotalValue();
-		JPanel card = createLeaderCard(entry.getPlayerName(), entry.getAccountType(), entry.getPositionChange(),
-			formatValue(entry.getTotalValue()), lead > 0 ? "+" + formatValue(lead) + " à frente" : null);
+		JPanel card = createLeaderCard(MvpCategory.DROPS, entry.getPlayerName(), entry.getAccountType(),
+			entry.getPositionChange(), formatValue(entry.getTotalValue()), lead > 0 ? "+" + formatValue(lead) + " à frente" : null);
 		if (expanded)
 		{
-			card.add(createInlineDropDetails(entry, LiveOnTheme.GOLD_SOFT, 26), BorderLayout.CENTER);
+			card.add(createInlineDropDetails(entry, LiveOnTheme.GOLD_SOFT, LEADER_ICON + 8), BorderLayout.CENTER);
 		}
-		makeDropGroupClickable(card, entry, dropHint(expanded, false));
+		makeClickable(card, () -> toggleDropExpansion(entry.getPlayerName()), dropHint(expanded, false));
 		LiveOnTheme.roundCard(card, GOLD, new java.awt.Insets(9, 8, 9, 10));
 		return card;
 	}
 
-	/** Crown, name with movement, value and lead over the 2nd place; callers add details and round it. */
-	private static JPanel createLeaderCard(String playerName, String accountType, int change, String valueText,
-		String leadText)
+	/**
+	 * Name, the tag it earns in the game ("MVP do mês"), value and lead over the 2nd place; callers add details and round it.
+	 * The crown and the golden card belong to the MVPs: the other rankings use their own color.
+	 */
+	private JPanel createLeaderCard(MvpCategory category, String playerName, String accountType, int change,
+		String valueText, String leadText)
 	{
-		JPanel card = new JPanel(new BorderLayout(0, 6));
-		card.setBackground(LiveOnTheme.GOLD_SOFT);
+		Color accent = category.isMvp() ? GOLD : category.color;
+		JPanel card = new JPanel(new BorderLayout());
+		card.setBackground(category.isMvp() ? LiveOnTheme.GOLD_SOFT : LiveOnTheme.CARD);
 		card.setAlignmentX(Component.LEFT_ALIGNMENT);
 		JPanel summary = new JPanel(new BorderLayout(8, 0));
-		JLabel crown = new JLabel("♛", SwingConstants.CENTER);
+		JLabel crown = new JLabel(category.isMvp() ? "♛" : "", SwingConstants.CENTER);
 		crown.setFont(crown.getFont().deriveFont(Font.BOLD, 18f));
 		crown.setForeground(GOLD);
+		if (!category.isMvp()) crown.setIcon(gameIcon(icons.get(category), LEADER_ICON, false));
 		JLabel name = new LiveOnTheme.NameLabel(playerName, LiveOnTheme.bold());
 		name.setToolTipText(playerName);
 		applyAccountIcon(name, accountType);
 		name.setForeground(LiveOnTheme.TEXT);
-		JLabel caption = new JLabel("Líder do mês");
+		JLabel tag = new JLabel(category.tag);
+		tag.setForeground(category.color);
+		tag.setFont(LiveOnTheme.small());
+		tag.setToolTipText("Tag que o líder ganha na lista e no chat do clã");
+		JLabel caption = new JLabel("do mês");
 		caption.setForeground(LiveOnTheme.TEXT_MUTED);
 		caption.setFont(LiveOnTheme.small());
+		// Same width with a crown or a picture, so the name starts at the same place in every tab.
+		crown.setPreferredSize(new Dimension(LEADER_ICON, LEADER_ICON));
 		JPanel badge = new JPanel(new GridLayout(0, 1, 0, 1));
 		badge.add(crown);
 		if (change != 0)
@@ -922,7 +949,7 @@ final class MvpPanel extends JPanel
 			badge.add(movement);
 		}
 		JLabel value = new JLabel(valueText, SwingConstants.RIGHT);
-		value.setForeground(GOLD);
+		value.setForeground(accent);
 		value.setFont(LiveOnTheme.bold());
 		// Name shares its line only with the short value; the wider "+X à frente" goes under it,
 		// so long names are not cut by a wide value column.
@@ -930,7 +957,10 @@ final class MvpPanel extends JPanel
 		nameLine.add(name, BorderLayout.CENTER);
 		nameLine.add(value, BorderLayout.EAST);
 		JPanel captionLine = new JPanel(new BorderLayout(6, 0));
-		captionLine.add(caption, BorderLayout.WEST);
+		JPanel title = new JPanel(new BorderLayout(4, 0));
+		title.add(tag, BorderLayout.WEST);
+		title.add(caption, BorderLayout.CENTER);
+		captionLine.add(title, BorderLayout.WEST);
 		if (leadText != null)
 		{
 			JLabel ahead = new JLabel(leadText, SwingConstants.RIGHT);
@@ -961,11 +991,11 @@ final class MvpPanel extends JPanel
 			BorderLayout.NORTH);
 		if (expanded)
 		{
-			JPanel details = createInlineDropDetails(entry, LiveOnTheme.CARD_HOVER, 55);
+			JPanel details = createInlineDropDetails(entry, LiveOnTheme.CARD_HOVER, ROW_DETAILS_INDENT);
 			details.setOpaque(false);
 			row.add(details, BorderLayout.CENTER);
 		}
-		makeDropGroupClickable(row, entry, dropHint(expanded, false));
+		makeClickable(row, () -> toggleDropExpansion(entry.getPlayerName()), dropHint(expanded, false));
 		addHoverHighlight(row, row);
 		return row;
 	}
@@ -976,13 +1006,13 @@ final class MvpPanel extends JPanel
 	{
 		JPanel summary = new JPanel(new BorderLayout(4, 0));
 		summary.setOpaque(false);
-		summary.setBorder(BorderFactory.createEmptyBorder(7, 4, 8, 8));
+		summary.setBorder(BorderFactory.createEmptyBorder(7, 4, 8, 7));
 		JLabel place = new JLabel(position > 0 ? Integer.toString(position) : "–", SwingConstants.RIGHT);
 		place.setForeground(placeColor);
 		place.setFont(LiveOnTheme.bold());
 		place.setPreferredSize(new Dimension(placeWidth(position), 16));
 		JLabel movement = changeLabel(change);
-		movement.setPreferredSize(new Dimension(26, 16));
+		movement.setPreferredSize(new Dimension(Math.max(26, movement.getPreferredSize().width), 16));
 		JPanel left = new JPanel(new BorderLayout(3, 0));
 		left.setOpaque(false);
 		left.add(place, BorderLayout.WEST);
@@ -1102,16 +1132,17 @@ final class MvpPanel extends JPanel
 		return own ? "Clique para ver seus 5 maiores drops" : "Clique para ver os 5 maiores drops";
 	}
 
-	private static String efficiencyHint(String metricType, boolean expanded, boolean own)
+	private static String efficiencyHint(MvpCategory category, boolean expanded, boolean own)
 	{
 		if (expanded) return "Clique para fechar";
-		if (own) return "Clique para ver seu resumo de " + metricType;
-		boolean bosses = "EHB".equals(metricType);
+		if (!category.isMvp()) return "Clique para abrir o perfil";
+		if (own) return "Clique para ver seu resumo de " + category.title;
+		boolean bosses = category == MvpCategory.EHB;
 		String subject = bosses ? "os bosses" : "as skills";
 		return "Clique para ver " + subject + " com mais horas";
 	}
 
-	private void makeDropGroupClickable(Component component, MvpDropEntry entry, String hint)
+	private static void makeClickable(Component component, Runnable toggle, String hint)
 	{
 		if (component instanceof javax.swing.JComponent
 			&& Boolean.TRUE.equals(((javax.swing.JComponent) component).getClientProperty(NO_TOGGLE)))
@@ -1126,26 +1157,18 @@ final class MvpPanel extends JPanel
 			{
 				clickable.setToolTipText(hint);
 			}
-			clickable.addMouseListener(dropToggleListener(entry));
+			clickable.addMouseListener(new MouseAdapter()
+			{
+				@Override public void mouseClicked(MouseEvent event) { toggle.run(); }
+			});
 		}
 		if (component instanceof java.awt.Container)
 		{
 			for (Component child : ((java.awt.Container) component).getComponents())
 			{
-				makeDropGroupClickable(child, entry, hint);
+				makeClickable(child, toggle, hint);
 			}
 		}
-	}
-
-	private MouseAdapter dropToggleListener(MvpDropEntry entry)
-	{
-		return new MouseAdapter()
-		{
-			@Override public void mouseClicked(MouseEvent event)
-			{
-				toggleDropExpansion(entry.getPlayerName());
-			}
-		};
 	}
 
 	boolean isDropExpanded(String playerName)
@@ -1165,40 +1188,60 @@ final class MvpPanel extends JPanel
 		JPanel panel = new JPanel();
 		panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
 		panel.setBackground(background);
-		panel.setBorder(BorderFactory.createEmptyBorder(7, leftPadding, 8, 5));
+		panel.setBorder(BorderFactory.createEmptyBorder(6, leftPadding, 8, leftPadding == ROW_DETAILS_INDENT ? 7 : 0));
 		panel.setAlignmentX(Component.LEFT_ALIGNMENT);
-		panel.setMaximumSize(new Dimension(Integer.MAX_VALUE, 160));
-		panel.add(leftPinnedDropDetails(entry));
+		panel.add(createDropDetails(entry, detailsWidth(leftPadding)));
 		panel.add(javax.swing.Box.createVerticalStrut(6));
 		panel.add(createProfileLink(entry.getPlayerName()));
 		return panel;
 	}
 
-	private static JPanel leftPinnedDropDetails(MvpDropEntry entry)
+	/** Room for text under a name: the sidebar minus the list margins, the scroll bar and the indent of the details. */
+	private static int detailsWidth(int leftPadding)
 	{
-		JPanel holder = new JPanel(new BorderLayout());
-		holder.setOpaque(false);
-		holder.setAlignmentX(Component.LEFT_ALIGNMENT);
-		holder.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
-		holder.add(createDropDetails(entry), BorderLayout.WEST);
-		return holder;
+		return net.runelite.client.ui.PluginPanel.PANEL_WIDTH - 10 - 14 - 7
+			- (leftPadding == ROW_DETAILS_INDENT ? 14 : 22) - leftPadding;
 	}
 
-	private static JPanel createDropDetails(MvpDropEntry entry)
+	/** Long names continue on the next line instead of being cut. */
+	static String wrapped(String text, int width)
 	{
-		JPanel details = new JPanel(new GridLayout(0, 1, 0, 4));
+		java.awt.FontMetrics metrics = new JLabel().getFontMetrics(META_FONT);
+		if (metrics.stringWidth(text) <= width) return text;
+		StringBuilder html = new StringBuilder("<html>");
+		String line = "";
+		for (String word : text.split(" "))
+		{
+			String longer = line.isEmpty() ? word : line + " " + word;
+			if (!line.isEmpty() && metrics.stringWidth(longer) > width)
+			{
+				html.append(escape(line)).append("<br>");
+				longer = word;
+			}
+			line = longer;
+		}
+		return html.append(escape(line)).append("</html>").toString();
+	}
+
+	private static String escape(String text)
+	{
+		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+	}
+
+	private static JPanel createDropDetails(MvpDropEntry entry, int width)
+	{
+		JPanel details = new JPanel();
+		details.setLayout(new BoxLayout(details, BoxLayout.Y_AXIS));
 		details.setOpaque(false);
 		details.setAlignmentX(Component.LEFT_ALIGNMENT);
-		details.setMaximumSize(new Dimension(Integer.MAX_VALUE, 110));
 		MvpDropDetail[] drops = entry.getTopDrops();
 		if (drops == null || drops.length == 0)
 		{
-			JLabel unavailable = new JLabel("Top 5 ainda sem registros");
+			JLabel unavailable = new JLabel("Sem drops na lista");
 			unavailable.setForeground(LiveOnTheme.TEXT_MUTED);
 			unavailable.setFont(META_FONT);
 			unavailable.setHorizontalAlignment(SwingConstants.LEFT);
 			details.add(unavailable);
-			details.setPreferredSize(new Dimension(175, 22));
 			return details;
 		}
 		int displayed = 0;
@@ -1206,16 +1249,16 @@ final class MvpPanel extends JPanel
 		{
 			if (drop.getValue() < 1_000_000L || displayed >= 5) continue;
 			String readableItem = drop.getItem().replaceFirst("^(\\d+)x\\s*", "$1x ");
-			JLabel item = new JLabel(readableItem);
+			JLabel item = new JLabel(wrapped(readableItem, width));
 			item.setToolTipText(drop.getItem() + (drop.getSource() == null || drop.getSource().isEmpty()
 				? "" : " • " + drop.getSource()));
 			item.setForeground(new Color(215, 215, 215));
 			item.setFont(META_FONT);
 			item.setHorizontalAlignment(SwingConstants.LEFT);
+			if (displayed > 0) details.add(javax.swing.Box.createVerticalStrut(4));
 			details.add(item);
 			displayed++;
 		}
-		details.setPreferredSize(new Dimension(175, Math.max(24, displayed * 18)));
 		return details;
 	}
 

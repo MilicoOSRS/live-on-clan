@@ -35,7 +35,6 @@ import net.runelite.client.util.Text;
 final class ClanBadgeOverlay extends Overlay
 {
 	private static final Pattern TAG = Pattern.compile("<col=([0-9a-fA-F]{6})>([^<]*)</col>");
-	private static final Color MVP = new Color(0xffc628);
 	private static final Color LIVE = new Color(0x96ffaa);
 
 	private static final class Badge
@@ -224,14 +223,19 @@ final class ClanBadgeOverlay extends Overlay
 			return null;
 		}
 		List<Badge> badges = new ArrayList<>();
-		if (plugin.isPlayerMvp(playerName)) badges.add(new Badge("MVP", MVP));
+		addTags(badges, plugin.mvpBadges(playerName));
 		if (plugin.isPlayerLive(playerName)) badges.add(new Badge("LIVE", LIVE));
-		Matcher tags = TAG.matcher(plugin.clanTagBadges(playerName));
+		addTags(badges, plugin.clanTagBadges(playerName));
+		return badges.isEmpty() ? null : new Row(widget, displayed, raw, badges);
+	}
+
+	private static void addTags(List<Badge> badges, String markup)
+	{
+		Matcher tags = TAG.matcher(markup);
 		while (tags.find())
 		{
 			badges.add(new Badge(tags.group(2), new Color(Integer.parseInt(tags.group(1), 16))));
 		}
-		return badges.isEmpty() ? null : new Row(widget, displayed, raw, badges);
 	}
 
 	/**

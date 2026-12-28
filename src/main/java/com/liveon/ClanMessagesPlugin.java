@@ -431,7 +431,8 @@ public class ClanMessagesPlugin extends Plugin
 	}
 	// If true, the user manually disconnected and auto-verification should be paused until they click Verify
 	private final java.util.Map<String, LiveChannel> onlineLiveChannels = new java.util.concurrent.ConcurrentHashMap<>();
-	private final java.util.Set<String> mvpMembers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	/** Chat name of each MVP and the tags to draw next to it. */
+	private final java.util.Map<String, String> mvpMembers = new java.util.concurrent.ConcurrentHashMap<>();
 	private final java.util.Map<String, java.util.List<ClanTag>> clanTagsByPlayer = new java.util.concurrent.ConcurrentHashMap<>();
 	private final java.util.Set<String> knownClanTagMarkup = java.util.concurrent.ConcurrentHashMap.newKeySet();
 	private volatile boolean isDeputyOwner;
@@ -473,8 +474,10 @@ public class ClanMessagesPlugin extends Plugin
 		overlayManager.add(eventOverlay);
 		clanBadgeOverlay = new ClanBadgeOverlay(client, this);
 		overlayManager.add(clanBadgeOverlay);
-		net.runelite.client.util.AsyncBufferedImage mvpDropIcon = itemManager.getImage(ItemID.COINS_10000);
-		panel = new ClanMessagesPanel(() -> publishDraft("BROADCAST"), () -> publishDraft("CLAN"), () -> verifyToken(true), this::clearMessages, this::refreshRanks, this::requestRank, this::fetchRankRequests, this::deleteRankRequest, this::confirmRankRequest, this::declineRankRequest, this::fetchSentMessages, this::deleteSentMessage, this::resendSentMessage, this::togglePinnedMessage, this::publishPanelNotice, this::removePanelNotice, this::saveEventOverlay, this::fetchLives, this::saveLiveChannel, this::deleteLiveChannel, this::fetchMvpMembers, this::saveMvpMember, this::deleteMvpMember, this::fetchClanTags, this::createClanTag, this::addClanTagMember, this::deleteClanTag, this::removeClanTagMember, this::fetchPbCategories, this::fetchPbRanking, config.staffAccessKey(), this::saveStaffAccessKey, mvpDropIcon);
+		panel = new ClanMessagesPanel(() -> publishDraft("BROADCAST"), () -> publishDraft("CLAN"), () -> verifyToken(true), this::clearMessages, this::refreshRanks, this::requestRank, this::fetchRankRequests, this::deleteRankRequest, this::confirmRankRequest, this::declineRankRequest, this::fetchSentMessages, this::deleteSentMessage, this::resendSentMessage, this::togglePinnedMessage, this::publishPanelNotice, this::removePanelNotice, this::saveEventOverlay, this::fetchLives, this::saveLiveChannel, this::deleteLiveChannel, this::fetchMvpMembers, this::saveMvpMember, this::deleteMvpMember, this::fetchClanTags, this::createClanTag, this::addClanTagMember, this::deleteClanTag, this::removeClanTagMember, this::fetchPbCategories, this::fetchPbRanking, config.staffAccessKey(), this::saveStaffAccessKey);
+		loadMvpIcon(MvpCategory.DROPS, ItemID.COINS_10000);
+		loadMvpIcon(MvpCategory.LOGS, ItemID.COLLECTION_LOG);
+		loadMvpIcon(MvpCategory.PETS, ItemID.BLOODHOUND_PET);
 		manualBingo = new ManualBingoClient(gson, panel,
 			() -> config.enabled() ? authenticatedPlayerName : "", () -> isStaff && hasStaffAccessKey(),
 			() -> isDeputyOwner, (path, body) -> {
@@ -1030,18 +1033,14 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		String playerKey = normalizeChatPlayerName(
 			plainSender.substring(0, plainSender.length() - 1));
-		boolean isMvp = mvpMembers.contains(playerKey);
+		String mvpBadges = mvpBadges(playerKey);
 		boolean isLive = config.liveStatusEnabled() && onlineLiveChannels.containsKey(playerKey);
 		String tagBadges = clanTagBadges(playerKey);
-		if (!isMvp && !isLive && tagBadges.isEmpty())
+		if (mvpBadges.isEmpty() && !isLive && tagBadges.isEmpty())
 		{
 			return;
 		}
-		StringBuilder badges = new StringBuilder();
-		if (isMvp)
-		{
-			badges.append(" <col=ffc628>MVP</col>");
-		}
+		StringBuilder badges = new StringBuilder(mvpBadges);
 		if (isLive)
 		{
 			badges.append(" <col=96ffaa>LIVE</col>");
@@ -1071,7 +1070,7 @@ public class ClanMessagesPlugin extends Plugin
 			String lowerMessage = plainMessage.toLowerCase(java.util.Locale.ROOT);
 			if (!isDecoratableClanAchievement(lowerMessage)) continue;
 
-			java.util.Set<String> decoratedPlayers = new java.util.HashSet<>(mvpMembers);
+			java.util.Set<String> decoratedPlayers = new java.util.HashSet<>(mvpMembers.keySet());
 			decoratedPlayers.addAll(clanTagsByPlayer.keySet());
 			if (config.liveStatusEnabled())
 			{
@@ -1080,10 +1079,8 @@ public class ClanMessagesPlugin extends Plugin
 			for (String playerKey : decoratedPlayers)
 			{
 				if (!lowerMessage.startsWith(playerKey + " ")) continue;
-				boolean isMvp = mvpMembers.contains(playerKey);
 				boolean isLive = config.liveStatusEnabled() && onlineLiveChannels.containsKey(playerKey);
-				StringBuilder badges = new StringBuilder();
-				if (isMvp) badges.append(" <col=ffc628>MVP</col>");
+				StringBuilder badges = new StringBuilder(mvpBadges(playerKey));
 				if (isLive) badges.append(" <col=96ffaa>LIVE</col>");
 				badges.append(clanTagBadges(playerKey));
 				int insertionIndex = originalIndexAfterVisiblePrefix(message, playerKey);
@@ -4884,6 +4881,7 @@ public class ClanMessagesPlugin extends Plugin
 	{
 		fetchMvpDrops();
 		fetchMvpEfficiency();
+		fetchMvpCollections();
 		fetchLives();
 		fetchMvpMembers();
 		fetchClanTags();
@@ -5211,6 +5209,45 @@ public class ClanMessagesPlugin extends Plugin
 		});
 	}
 
+	private void loadMvpIcon(MvpCategory category, int itemId)
+	{
+		ClanMessagesPanel targetPanel = panel;
+		net.runelite.client.util.AsyncBufferedImage image = itemManager.getImage(itemId);
+		image.onLoaded(() -> targetPanel.setMvpIcon(category, image));
+	}
+
+	private void fetchMvpCollections()
+	{
+		long generation = connectionSessionGeneration.get();
+		String account = authenticatedPlayerName;
+		ClanMessagesPanel targetPanel = panel;
+		if (account == null || account.isEmpty()) return;
+		getMvpJson("stats/mvp-collections", new okhttp3.Callback()
+		{
+			@Override public void onFailure(okhttp3.Call call, IOException exception)
+			{
+				log.debug("Unable to fetch the log and pet rankings", exception);
+			}
+
+			@Override public void onResponse(okhttp3.Call call, Response response) throws IOException
+			{
+				try (Response ignored = response)
+				{
+					// Older servers do not have these rankings: the tabs say so instead of staying blank.
+					boolean missing = response.code() == 404;
+					if (!missing && (!response.isSuccessful() || response.body() == null)) return;
+					MvpCollectionsResponse rankings = missing ? null
+						: gson.fromJson(response.body().string(), MvpCollectionsResponse.class);
+					if (targetPanel != null && targetPanel == panel && isCurrentConnectionSession(generation, account))
+					{
+						targetPanel.setMvpCollections(rankings == null ? null : rankings.logs,
+							rankings == null ? null : rankings.pets);
+					}
+				}
+			}
+		});
+	}
+
 	private MvpEfficiencyResponse parseMvpEfficiencyResponse(com.google.gson.JsonObject payload)
 	{
 		if (payload == null)
@@ -5427,18 +5464,18 @@ public class ClanMessagesPlugin extends Plugin
 						: java.util.Arrays.asList(parsed);
 					// Add first and drop the leavers afterwards: clearing first left the list empty for a moment
 					// every minute, and the badges blinked out of the clan list.
-					java.util.Set<String> fresh = new java.util.HashSet<>();
+					java.util.Map<String, String> fresh = new java.util.HashMap<>();
 					for (MvpMember member : members)
 					{
 						if (member.playerName != null)
 						{
-							fresh.add(normalizeChatPlayerName(member.playerName));
+							fresh.put(normalizeChatPlayerName(member.playerName), MvpCategory.badges(member.categories));
 						}
 					}
 					// The chatbox only needs rebuilding (to redraw the badges) when the list actually changed.
 					boolean changed = !mvpMembers.equals(fresh);
-					mvpMembers.addAll(fresh);
-					mvpMembers.retainAll(fresh);
+					mvpMembers.putAll(fresh);
+					mvpMembers.keySet().retainAll(fresh.keySet());
 					if (isDeputyOwner && panel != null) panel.updateMvpMembers(members);
 					if (changed) clientThread.invokeLater(() -> client.runScript(ScriptID.BUILD_CHATBOX));
 				}
@@ -5868,7 +5905,13 @@ public class ClanMessagesPlugin extends Plugin
 
 	boolean isPlayerMvp(String playerName)
 	{
-		return mvpMembers.contains(normalizeChatPlayerName(playerName));
+		return mvpMembers.containsKey(normalizeChatPlayerName(playerName));
+	}
+
+	/** The MVP tags of a player, one per ranking they lead; empty for everyone else. */
+	String mvpBadges(String playerName)
+	{
+		return mvpMembers.getOrDefault(normalizeChatPlayerName(playerName), "");
 	}
 
 	String clanTagBadges(String playerName)
@@ -5914,7 +5957,7 @@ public class ClanMessagesPlugin extends Plugin
 	String decoratedPlayerNameIn(String displayedText)
 	{
 		String normalized = normalizeChatPlayerName(displayedText);
-		if (mvpMembers.contains(normalized)) return displayedText;
+		if (mvpMembers.containsKey(normalized)) return displayedText;
 		if (clanTagsByPlayer.containsKey(normalized)) return displayedText;
 		for (Map.Entry<String, LiveChannel> entry : onlineLiveChannels.entrySet())
 		{

@@ -309,6 +309,13 @@ final class LiveOnTheme
 			contentBorderInsets = new Insets(4, 0, 0, 0);
 		}
 
+		/** The stock look lifts the open tab by a pixel or two, which makes its icon jump on every click. */
+		@Override
+		protected int getTabLabelShiftY(int placement, int index, boolean selected)
+		{
+			return 0;
+		}
+
 		@Override
 		protected LayoutManager createLayoutManager()
 		{
@@ -334,7 +341,9 @@ final class LiveOnTheme
 			g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 			if (selected)
 			{
-				g.setColor(accent);
+				// A selected tab button already wears its own accent; the MVP rankings each have one.
+				Component label = tabPane.getTabComponentAt(index);
+				g.setColor(label instanceof JButton ? label.getForeground() : accent);
 				g.fillRoundRect(x + UNDERLINE_MARGIN, y + height - UNDERLINE_HEIGHT,
 					Math.max(0, width - UNDERLINE_MARGIN * 2), UNDERLINE_HEIGHT, UNDERLINE_HEIGHT, UNDERLINE_HEIGHT);
 			}
