@@ -7315,7 +7315,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 						log.debug("Unable to publish promotion message: code={} body={}", response.code(), responseBody);
 						return;
 					}
-					if (panel != null) panel.setRankRequestsStatus("Promo\u00E7\u00E3o publicada no clan channel");
+					if (panel != null) panel.setRankRequestsStatus("Promo\u00E7\u00E3o publicada no clã");
 					displayPublishedMessage(responseBody, "Staff", message, "CLAN", false);
 					scheduleMessageRefresh();
 					fetchSentMessages();

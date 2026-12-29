@@ -21,6 +21,7 @@ import javax.swing.table.DefaultTableModel;
 
 final class RankRequestsPanel extends JPanel
 {
+	private static final String NO_SELECTION = "Selecione um pedido para ver os dados.";
 	private final JTable requestsTable;
 	private final DefaultTableModel tableModel;
 	private final JLabel statusLabel;
@@ -34,8 +35,9 @@ final class RankRequestsPanel extends JPanel
 		setBorder(BorderFactory.createEmptyBorder(5, 5, 5, 5));
 
 		JPanel header = new JPanel(new BorderLayout(5, 5));
-		statusLabel = new JLabel("");
-		header.add(statusLabel, BorderLayout.CENTER);
+		// Its own line, always there: a message neither gets cut by the button nor moves the list.
+		statusLabel = new JLabel(" ");
+		header.add(statusLabel, BorderLayout.SOUTH);
 		JButton refresh = new JButton("Atualizar");
 		refresh.addActionListener(event -> refreshAction.run());
 		header.add(refresh, BorderLayout.EAST);
@@ -66,7 +68,7 @@ final class RankRequestsPanel extends JPanel
 		int[] widths = {88, 81, 45};
 		for (int column = 0; column < widths.length; column++)
 			requestsTable.getColumnModel().getColumn(column).setPreferredWidth(widths[column]);
-		requestsTable.setPreferredScrollableViewportSize(new Dimension(220, 175));
+		requestsTable.setPreferredScrollableViewportSize(new Dimension(220, 100));
 		JScrollPane scrollPane = new JScrollPane(requestsTable);
 		scrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
 		scrollPane.setVerticalScrollBarPolicy(ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED);
@@ -76,8 +78,12 @@ final class RankRequestsPanel extends JPanel
 		details.setEditable(false);
 		details.setLineWrap(true);
 		details.setWrapStyleWord(true);
-		details.setBorder(BorderFactory.createTitledBorder("Dados do pedido"));
-		details.setVisible(false);
+		details.setText(NO_SELECTION);
+		// Always the same height: the page must not move when a request is selected, accepted or reloaded.
+		JScrollPane detailsScrollPane = new JScrollPane(details);
+		detailsScrollPane.setBorder(BorderFactory.createTitledBorder("Dados do pedido"));
+		detailsScrollPane.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+		detailsScrollPane.setPreferredSize(new Dimension(220, 165));
 
 		JPanel actions = new JPanel(new GridLayout(1, 3, 3, 0));
 		JButton confirm = new JButton("Aceitar");
@@ -140,8 +146,8 @@ final class RankRequestsPanel extends JPanel
 
 		JPanel footer = new JPanel(new BorderLayout(5, 5));
 		JPanel selected = new JPanel(new BorderLayout(5, 5));
-		selected.add(details, BorderLayout.NORTH);
-		selected.add(actions, BorderLayout.SOUTH);
+		selected.add(detailsScrollPane, BorderLayout.CENTER);
+		selected.add(actions, BorderLayout.NORTH);
 		footer.add(selected, BorderLayout.NORTH);
 		footer.add(activityScrollPane, BorderLayout.CENTER);
 		add(footer, BorderLayout.SOUTH);
@@ -164,7 +170,7 @@ final class RankRequestsPanel extends JPanel
 				if (currentRequests.get(row).id == selectedId) requestsTable.setRowSelectionInterval(row, row);
 			showDetails();
 			// Do not display total count next to refresh button; keep statusLabel for transient messages
-statusLabel.setText("");
+			setStatusText("");
 		});
 	}
 
@@ -172,10 +178,11 @@ statusLabel.setText("");
 	{
 		int row = requestsTable.getSelectedRow();
 		String text = row >= 0 && row < currentRequests.size() ? detailsText(currentRequests.get(row)) : "";
-		details.setText(text);
-		details.setVisible(!text.isEmpty());
-		revalidate();
-		repaint();
+		String shown = row < 0 ? NO_SELECTION : text.isEmpty() ? "Pedido sem dados." : text;
+		// The list is reloaded every few seconds: keep the scroll position of unchanged data.
+		if (shown.equals(details.getText())) return;
+		details.setText(shown);
+		details.setCaretPosition(0);
 	}
 
 	static String detailsText(RankRequest request)
@@ -199,7 +206,12 @@ statusLabel.setText("");
 
 	void setStatus(String text)
 	{
-		SwingUtilities.invokeLater(() -> statusLabel.setText(text));
+		SwingUtilities.invokeLater(() -> setStatusText(text));
+	}
+
+	private void setStatusText(String text)
+	{
+		statusLabel.setText(text == null || text.isEmpty() ? " " : text);
 	}
 
 	void updateActivity(List<RankRequestActivity> activities)

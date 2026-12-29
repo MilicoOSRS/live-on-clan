@@ -77,6 +77,7 @@ final class ClanMessagesPanel extends PluginPanel
 	private final PbPanel pbTab;
 	private final RanksPanel ranksTab;
 	private final RankRequestsPanel rankRequestsTab;
+	private final JScrollPane rankRequestsPage;
 	private final LiveOnPanel liveOnTab;
 	private final MvpManagementPanel mvpManagementTab;
 	private final ClanTagsPanel clanTagsTab;
@@ -117,6 +118,7 @@ final class ClanMessagesPanel extends PluginPanel
 			addClanTagMemberAction, deleteClanTagAction, removeClanTagMemberAction);
 		ranksTab = new RanksPanel(refreshRanksAction, requestRankAction);
 		rankRequestsTab = new RankRequestsPanel(refreshRankRequestsAction, deleteRankRequestAction, confirmRankRequestAction, declineRankRequestAction);
+		rankRequestsPage = pageScroll(rankRequestsTab);
 		liveOnTab = new LiveOnPanel(refreshLivesAction, saveLiveChannelAction, deleteLiveChannelAction);
 		pbTab = new PbPanel(refreshPbCategoriesAction, selectPbCategoryAction);
 		createStaffTab(publishBroadcastAction, publishClanAction, clearMessagesAction, refreshSentMessagesAction,
@@ -127,6 +129,8 @@ final class ClanMessagesPanel extends PluginPanel
 		clanHeader.setVisible(false);
 		add(clanHeader, BorderLayout.NORTH);
 		setAuthenticated(false, false);
+		// RuneLite resizes its window to the minimum height of the side panel: it must not depend on the open page.
+		mainArea.setMinimumSize(new Dimension(0, 0));
 		add(mainArea, BorderLayout.CENTER);
 		add(createLinksFooter(), BorderLayout.SOUTH);
 		setPreferredSize(new Dimension(PluginPanel.PANEL_WIDTH, 650));
@@ -1035,7 +1039,7 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		java.awt.Component selected = staffSections.getSelectedComponent();
 		staffSections.removeAll();
-		addStaffSection("Ranks", rankRequestsTab, "Solicitações de rank", "requests");
+		addStaffSection("Ranks", rankRequestsPage, "Solicitações de rank", "requests");
 		addStaffSection("Broadcast", messagesStaffSection, "Enviar broadcasts e mensagens", "message");
 		addStaffSection("Lives", livesStaffSection, "Gerenciar canais da Twitch", "live");
 		addStaffSection("Bingo", bingoStaffSection, "Bingo e overlay do evento", "bingo");
