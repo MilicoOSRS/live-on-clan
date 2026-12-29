@@ -43,7 +43,7 @@ final class ClanTagsPanel extends JPanel
 	{
 		setLayout(new BorderLayout(5, 5));
 		setMinimumSize(new java.awt.Dimension(0, 0));
-		setBorder(BorderFactory.createEmptyBorder(7, 7, 7, 7));
+		setBorder(BorderFactory.createEmptyBorder(7, 5, 7, 5));
 
 		JPanel forms = new JPanel(new GridLayout(0, 1, 3, 3));
 		forms.setMinimumSize(new java.awt.Dimension(0, 0));
@@ -82,6 +82,7 @@ final class ClanTagsPanel extends JPanel
 		table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 		table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
 		JScrollPane tableScroll = new JScrollPane(table);
+		table.setPreferredScrollableViewportSize(new java.awt.Dimension(200, 120));
 		tableScroll.setMinimumSize(new java.awt.Dimension(0, 0));
 		tableScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 		add(tableScroll, BorderLayout.CENTER);
@@ -99,11 +100,12 @@ final class ClanTagsPanel extends JPanel
 		{
 			int selectedRow = table.getSelectedRow();
 			if (selectedRow < 0 || selectedRow >= rows.size()) setStatus("Selecione um membro");
+			else if (rows.get(selectedRow).member == null) setStatus("Etiqueta sem membros");
 			else removeMemberAction.accept(rows.get(selectedRow).tag, rows.get(selectedRow).member);
 		});
 		removeMember.setToolTipText("Remover o membro selecionado da etiqueta");
 		for (JButton button : new JButton[]{refresh, removeMember, deleteTag}) button.setMargin(new java.awt.Insets(2, 0, 2, 0));
-		JPanel actions = new JPanel(new GridLayout(2, 2, 3, 3));
+		JPanel actions = new JPanel(new GridLayout(2, 2, 0, 3));
 		actions.add(refresh);
 		actions.add(removeMember);
 		actions.add(deleteTag);
@@ -121,23 +123,25 @@ final class ClanTagsPanel extends JPanel
 		SwingUtilities.invokeLater(() ->
 		{
 			List<ClanTag> tags = response == null || response.tags == null ? new ArrayList<>() : response.tags;
+			ClanTag chosen = (ClanTag) tag.getSelectedItem();
 			tag.removeAllItems();
-			model.setRowCount(0);
-			rows = new ArrayList<>();
+			List<Row> updated = new ArrayList<>();
 			for (ClanTag clanTag : tags)
 			{
 				tag.addItem(clanTag);
-				if (clanTag.members == null || clanTag.members.isEmpty())
-				{
-					model.addRow(new Object[]{clanTag.code, "—"});
-					continue;
-				}
-				for (ClanTagMember member : clanTag.members)
-				{
-					rows.add(new Row(clanTag, member));
-					model.addRow(new Object[]{clanTag.code, member.playerName});
-				}
+				// Keep the tag the staff chose: "Excluir" and "Adicionar" act on it.
+				if (chosen != null && chosen.id == clanTag.id) tag.setSelectedItem(clanTag);
+				// A tag without members also has a table row, so it needs its place in the list.
+				if (clanTag.members == null || clanTag.members.isEmpty()) updated.add(new Row(clanTag, null));
+				else for (ClanTagMember member : clanTag.members) updated.add(new Row(clanTag, member));
 			}
+			TableSelection.refill(table, rows, updated, Row::id, () ->
+			{
+				model.setRowCount(0);
+				for (Row row : updated)
+					model.addRow(new Object[]{row.tag.code, row.member == null ? "—" : row.member.playerName});
+			});
+			rows = updated;
 			boolean canManage = response != null && response.canManage;
 			create.setEnabled(canManage);
 			addMember.setEnabled(canManage);
@@ -163,5 +167,6 @@ final class ClanTagsPanel extends JPanel
 		private final ClanTag tag;
 		private final ClanTagMember member;
 		private Row(ClanTag tag, ClanTagMember member) { this.tag = tag; this.member = member; }
+		private Object id() { return tag.id + "/" + (member == null ? "" : member.id); }
 	}
 }

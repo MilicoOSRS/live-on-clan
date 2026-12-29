@@ -263,13 +263,21 @@ final class BingoPanel extends JPanel
 	void update(JsonObject data)
 	{
 		if (board != null && data.get("revision").getAsInt() < board.get("revision").getAsInt()) return;
+		// The board is received again and again: only a changed one refills the lists.
+		boolean sameTiles = board != null && data.get("tiles").equals(board.get("tiles"));
+		int selectedOpen = openTileList == null || openTileList.getSelectedValue() == null ? -1
+			: openTileList.getSelectedValue().get("id").getAsInt();
+		JsonObject staffTile = selectedStaffTile();
+		int selectedStaff = staffTile == null ? -1 : staffTile.get("id").getAsInt();
 		board = data;
-		openTiles.clear(); closedTiles.clear();
+		if (!sameTiles) { openTiles.clear(); closedTiles.clear(); }
 		int points = 0; boolean hasPoints = true;
 		for (JsonElement element : data.getAsJsonArray("tiles")) {
 			JsonObject tile = element.getAsJsonObject();
 			boolean done = tile.get("obtained").getAsInt() == tile.get("total").getAsInt();
-			(done ? closedTiles : openTiles).addElement(tile);
+			if (!sameTiles) (done ? closedTiles : openTiles).addElement(tile);
+			if (!sameTiles && !done && tile.get("id").getAsInt() == selectedOpen)
+				openTileList.setSelectedIndex(openTiles.size() - 1);
 			if (!tile.has("points")) hasPoints = false;
 			else if (done) points += tile.get("points").getAsInt();
 		}
@@ -285,24 +293,32 @@ final class BingoPanel extends JPanel
 		progressBar.setValue((int) percent);
 		openHeading.setText(publishedTiles == 0 && !message.isEmpty() ? "CARTELA" : "EM ANDAMENTO · " + openTiles.size());
 		updateClosedHeading();
-		updateStaffControls();
+		updateStaffControls(selectedStaff);
 	}
 
 	private void updateStaffControls()
 	{
-		int selected = staffTileSelection.getSelectedIndex();
+		JsonObject tile = selectedStaffTile();
+		updateStaffControls(tile == null ? -1 : tile.get("id").getAsInt());
+	}
+
+	/** Keeps the chosen tile by id: "Concluir" and "Editar" act on it. */
+	private void updateStaffControls(int selectedId)
+	{
+		int selected = 0;
 		staffTileSelection.removeAllItems();
 		if (board != null && board.has("tiles"))
 		{
 			for (JsonElement element : board.getAsJsonArray("tiles"))
 			{
 				JsonObject tile = element.getAsJsonObject();
+				if (tile.get("id").getAsInt() == selectedId) selected = staffTileSelection.getItemCount();
 				staffTileSelection.addItem("#" + tile.get("id").getAsInt() + " · "
 					+ tile.get("title").getAsString());
 			}
 		}
 		if (staffTileSelection.getItemCount() > 0)
-			staffTileSelection.setSelectedIndex(Math.max(0, Math.min(selected, staffTileSelection.getItemCount() - 1)));
+			staffTileSelection.setSelectedIndex(selected);
 		boolean canConfigure = deputyOwner.get();
 		settingsButton.setVisible(canConfigure);
 		if (settingsButton.getParent() != null) settingsButton.getParent().setVisible(canConfigure);

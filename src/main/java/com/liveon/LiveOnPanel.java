@@ -113,6 +113,7 @@ final class LiveOnPanel extends JPanel
 		staffManagement.add(fields, BorderLayout.NORTH);
 
 		table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		table.setPreferredScrollableViewportSize(new Dimension(200, 120));
 		staffManagement.add(new JScrollPane(table), BorderLayout.CENTER);
 		JButton refresh = new JButton("Atualizar");
 		refresh.addActionListener(event -> refreshAction.run());
@@ -166,7 +167,7 @@ final class LiveOnPanel extends JPanel
 			BorderFactory.createMatteBorder(0, 3, 0, 0, new Color(70, 220, 100)),
 			BorderFactory.createEmptyBorder(7, 8, 7, 6)));
 		JLabel text = new JLabel("<html><b>QUER ENTRAR NO LIVE ON?</b><br>"
-			+ "<div style='width:150px'><font color='#aaaaaa'>O apply é feito pelo site: entre com o Discord, "
+			+ "<div style='width:130px'><font color='#aaaaaa'>O apply é feito pelo site: entre com o Discord, "
 			+ "leia o guia e envie sua inscrição.</font></div></html>");
 		JButton apply = new JButton("Fazer apply no site");
 		apply.setToolTipText("Abrir " + LiveOnUrls.APPLY);
@@ -831,12 +832,14 @@ final class LiveOnPanel extends JPanel
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			managedChannels = channels == null ? new ArrayList<>() : new ArrayList<>(channels);
-			model.setRowCount(0);
-			for (LiveChannel channel : managedChannels)
+			List<LiveChannel> received = channels == null ? new ArrayList<>() : new ArrayList<>(channels);
+			TableSelection.refill(table, managedChannels, received, channel -> channel.id, () ->
 			{
-				model.addRow(new Object[]{channel.playerName, channel.twitchLogin, channel.online ? "AO VIVO" : "Offline"});
-			}
+				model.setRowCount(0);
+				for (LiveChannel channel : received)
+					model.addRow(new Object[]{channel.playerName, channel.twitchLogin, channel.online ? "AO VIVO" : "Offline"});
+			});
+			managedChannels = received;
 			status.setText(managedChannels.size() + " canal(is)");
 		});
 	}

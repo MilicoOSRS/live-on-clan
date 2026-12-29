@@ -5,7 +5,6 @@ import java.awt.Color;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridLayout;
-import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -18,8 +17,6 @@ import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
-import javax.swing.JScrollPane;
-import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 
@@ -35,13 +32,12 @@ final class PbPanel extends JPanel
 	private final JComboBox<String> modes = new JComboBox<>();
 	private final JComboBox<String> teams = new JComboBox<>();
 	private final JComboBox<String> timeTypes = new JComboBox<>();
-	private final JPanel filters = new JPanel(new GridLayout(1, 2, 5, 0));
+	private final JPanel filters = new JPanel(new GridLayout(0, 1, 0, 5));
 	private final JPanel filterStack = new JPanel();
 	private final JPanel raidsGroup = new JPanel();
 	private final JPanel bossesGroup = new JPanel();
 	private final List<PbCategory> availableCategories = new ArrayList<>();
-	private final JPanel ranking = new VerticalRankingPanel();
-	private final JScrollPane rankingScroll = new JScrollPane(ranking);
+	private final JPanel ranking = new JPanel();
 	private final JLabel ownPb = new JLabel("Selecione uma raid ou boss", SwingConstants.CENTER);
 	private final JPanel tutorial = new JPanel();
 	private final JButton tutorialToggle = new JButton("▾ Como registrar seus PBs?");
@@ -51,6 +47,9 @@ final class PbPanel extends JPanel
 	private boolean updatingFilters;
 	private boolean updatingGlobalSearch;
 	private boolean hasRegisteredPb;
+	/** The categories are being refreshed and the chosen one must stay chosen. */
+	private boolean keepingFilters;
+	private String shownCategory = "";
 	private volatile long latestRankingRequestGeneration;
 
 	PbPanel(Runnable refreshAction, Consumer<PbCategory> selectionAction)
@@ -157,11 +156,9 @@ final class PbPanel extends JPanel
 		filterStack.setLayout(new BoxLayout(filterStack, BoxLayout.Y_AXIS));
 		filterStack.setAlignmentX(Component.LEFT_ALIGNMENT);
 		filterStack.setBorder(BorderFactory.createEmptyBorder(5, 0, 0, 0));
-		filterStack.setMaximumSize(new Dimension(Integer.MAX_VALUE, 66));
+		filterStack.setMaximumSize(new Dimension(Integer.MAX_VALUE, 93));
 		filters.setAlignmentX(Component.LEFT_ALIGNMENT);
-		filters.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
-		filters.add(modes);
-		filters.add(teams);
+		filters.setMaximumSize(new Dimension(Integer.MAX_VALUE, 61));
 		filters.setVisible(false);
 		timeTypes.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
 		timeTypes.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -185,9 +182,8 @@ final class PbPanel extends JPanel
 		add(top, BorderLayout.NORTH);
 
 		ranking.setLayout(new BoxLayout(ranking, BoxLayout.Y_AXIS));
-		rankingScroll.setBorder(BorderFactory.createEmptyBorder());
-		rankingScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-		add(rankingScroll, BorderLayout.CENTER);
+		// The page scrolls as a whole: in a small window the filters alone leave no room for a list of its own.
+		add(ranking, BorderLayout.CENTER);
 
 		JPanel footer = new JPanel();
 		footer.setLayout(new BoxLayout(footer, BoxLayout.Y_AXIS));
@@ -394,7 +390,7 @@ final class PbPanel extends JPanel
 		tutorial.setBorder(BorderFactory.createCompoundBorder(
 			BorderFactory.createMatteBorder(0, 3, 0, 0, BLUE),
 			BorderFactory.createEmptyBorder(6, 8, 6, 5)));
-		JLabel instructions = new JLabel("<html><div style='width:160px'>"
+		JLabel instructions = new JLabel("<html><div style='width:140px'>"
 			+ "1. Abra o <b>Adventure Log</b> da sua POH e selecione <b>Counters</b> para importar todos os seus tempos.<br><br>"
 			+ "2. Nos <b>Combat Achievements</b>, abra a página do boss que quiser registrar.<br><br>"
 			+ "3. Scoreboards também são reconhecidos.<br><br>"
@@ -415,7 +411,6 @@ final class PbPanel extends JPanel
 			if (values != null)
 				for (PbCategory value : values)
 					if (value != null && PbCategory.isAllowed(value.boss, value.mode)) availableCategories.add(value);
-			filterGlobalSuggestions("");
 			rebuildBossLists();
 		});
 	}
@@ -445,6 +440,7 @@ final class PbPanel extends JPanel
 		updatingFilters = false;
 		if (bossNames.isEmpty() && raidNames.isEmpty())
 		{
+			shownCategory = "";
 			ranking.removeAll();
 			ranking.add(centered("Nenhum PB sincronizado nesta categoria."));
 			if (!hasRegisteredPb) setTutorialExpanded(true);
@@ -452,7 +448,20 @@ final class PbPanel extends JPanel
 			ranking.revalidate();
 			ranking.repaint();
 		}
+		keepingFilters = !selectedActivity().isEmpty()
+			&& selectedActivity().equals(previousRaid.isEmpty() ? previousBoss : previousRaid);
 		rebuildCategoryFilters();
+		keepingFilters = false;
+	}
+
+	/** Swing thread. */
+	private void fill(JComboBox<String> combo, java.util.Collection<String> values)
+	{
+		String previous = selectedText(combo);
+		updatingFilters = true;
+		combo.setModel(new DefaultComboBoxModel<>(values.toArray(new String[0])));
+		if (keepingFilters && values.contains(previous)) combo.setSelectedItem(previous);
+		updatingFilters = false;
 	}
 
 	private static boolean isRaid(String boss)
@@ -485,10 +494,8 @@ final class PbPanel extends JPanel
 		java.util.Set<String> values = new java.util.LinkedHashSet<>();
 		for (PbCategory category : availableCategories)
 			if (safe(category.boss).equalsIgnoreCase(boss)) values.add(safe(category.mode));
-		updatingFilters = true;
-		modes.setModel(new DefaultComboBoxModel<>(values.toArray(new String[0])));
+		fill(modes, values);
 		modes.setVisible(values.size() > 1 || (values.size() == 1 && !values.iterator().next().isEmpty()));
-		updatingFilters = false;
 		rebuildTeamFilter();
 		filterStack.setVisible(filters.isVisible() || timeTypes.isVisible());
 		fireSelection();
@@ -507,10 +514,12 @@ final class PbPanel extends JPanel
 		boolean hasGroups = nightmare || sizes.stream().anyMatch(size -> size >= 2);
 		if (hasGroups && (sizes.contains(0) || sizes.contains(1))) labels.add("Solo");
 		for (Integer size : sizes) if (size >= 2) labels.add(size + " jogadores");
-		updatingFilters = true;
-		teams.setModel(new DefaultComboBoxModel<>(labels.toArray(new String[0])));
+		fill(teams, labels);
 		teams.setVisible(labels.size() > 1 || (nightmare && !labels.isEmpty()));
-		updatingFilters = false;
+		// One per row, so that the text is never cut; a hidden menu must not keep its row.
+		filters.removeAll();
+		if (modes.isVisible()) filters.add(modes);
+		if (teams.isVisible()) filters.add(teams);
 		filters.setVisible(modes.isVisible() || teams.isVisible());
 		rebuildTimeTypeFilter(boss, mode, teams.isVisible() ? parseTeamLabel(selectedText(teams)) : singleTeam(boss, mode));
 		filterStack.setVisible(filters.isVisible() || timeTypes.isVisible());
@@ -526,10 +535,8 @@ final class PbPanel extends JPanel
 		List<String> labels = new ArrayList<>();
 		if (types.contains("ROOM")) labels.add("Room time");
 		if (types.contains("OVERALL")) labels.add("Overall time");
-		updatingFilters = true;
-		timeTypes.setModel(new DefaultComboBoxModel<>(labels.toArray(new String[0])));
+		fill(timeTypes, labels);
 		timeTypes.setVisible(labels.size() > 1);
-		updatingFilters = false;
 	}
 
 	private String selectedTimeType()
@@ -677,6 +684,9 @@ final class PbPanel extends JPanel
 		latestRankingRequestGeneration = generation;
 		SwingUtilities.invokeLater(() -> {
 			if (generation != latestRankingRequestGeneration) return;
+			// Refreshing what is already on screen: the old times stay until the new ones arrive.
+			if (!shownCategory.isEmpty() && shownCategory.equals(selectedLabel())) return;
+			shownCategory = "";
 			ranking.removeAll();
 			ranking.add(centered("Carregando ranking..."));
 			ranking.revalidate();
@@ -684,10 +694,17 @@ final class PbPanel extends JPanel
 		});
 	}
 
+	private String selectedLabel()
+	{
+		PbCategory selected = selectedCategory();
+		return selected == null ? "" : selected.label();
+	}
+
 	void failRanking(long generation)
 	{
 		SwingUtilities.invokeLater(() -> {
 			if (generation != latestRankingRequestGeneration) return;
+			shownCategory = "";
 			ranking.removeAll();
 			ranking.add(centered("Não foi possível carregar o ranking. Use o botão de atualizar para tentar de novo."));
 			ranking.revalidate();
@@ -701,9 +718,11 @@ final class PbPanel extends JPanel
 			if (generation != latestRankingRequestGeneration) return;
 			if (response.has_own_pbs || response.own != null)
 			{
+				// Only the first time: later it may be open because the player wants to read it.
+				if (!hasRegisteredPb) setTutorialExpanded(false);
 				hasRegisteredPb = true;
-				setTutorialExpanded(false);
 			}
+			shownCategory = selectedLabel();
 			ranking.removeAll();
 			List<PbRankingResponse.Entry> values = response.ranking == null
 				? new ArrayList<>() : response.ranking;
@@ -720,15 +739,8 @@ final class PbPanel extends JPanel
 			ownPb.setText("<html><div style='text-align:center'>" + ownText + "</div></html>");
 			ranking.revalidate();
 			ranking.repaint();
-			rankingScroll.getViewport().revalidate();
 			revalidate();
 			repaint();
-			SwingUtilities.invokeLater(() ->
-			{
-				rankingScroll.getViewport().revalidate();
-				revalidate();
-				repaint();
-			});
 		});
 	}
 
@@ -802,14 +814,5 @@ final class PbPanel extends JPanel
 		long fraction = centiseconds % 100;
 		return hours > 0 ? String.format("%d:%02d:%02d.%02d", hours, minutes, secs, fraction)
 			: String.format("%02d:%02d.%02d", minutes, secs, fraction);
-	}
-
-	private static final class VerticalRankingPanel extends JPanel implements Scrollable
-	{
-		@Override public Dimension getPreferredScrollableViewportSize() { return getPreferredSize(); }
-		@Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) { return 24; }
-		@Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) { return Math.max(24, visibleRect.height - 24); }
-		@Override public boolean getScrollableTracksViewportWidth() { return true; }
-		@Override public boolean getScrollableTracksViewportHeight() { return false; }
 	}
 }

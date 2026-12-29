@@ -77,7 +77,9 @@ final class ClanMessagesPanel extends PluginPanel
 	private final PbPanel pbTab;
 	private final RanksPanel ranksTab;
 	private final RankRequestsPanel rankRequestsTab;
-	private final JScrollPane rankRequestsPage;
+	/** Every page keeps its scroll pane, so the position is not lost when the tabs are rebuilt. */
+	private final java.util.Map<JPanel, JScrollPane> pages = new java.util.HashMap<>();
+	private javax.swing.Timer verifyTimer;
 	private final LiveOnPanel liveOnTab;
 	private final MvpManagementPanel mvpManagementTab;
 	private final ClanTagsPanel clanTagsTab;
@@ -118,7 +120,6 @@ final class ClanMessagesPanel extends PluginPanel
 			addClanTagMemberAction, deleteClanTagAction, removeClanTagMemberAction);
 		ranksTab = new RanksPanel(refreshRanksAction, requestRankAction);
 		rankRequestsTab = new RankRequestsPanel(refreshRankRequestsAction, deleteRankRequestAction, confirmRankRequestAction, declineRankRequestAction);
-		rankRequestsPage = pageScroll(rankRequestsTab);
 		liveOnTab = new LiveOnPanel(refreshLivesAction, saveLiveChannelAction, deleteLiveChannelAction);
 		pbTab = new PbPanel(refreshPbCategoriesAction, selectPbCategoryAction);
 		createStaffTab(publishBroadcastAction, publishClanAction, clearMessagesAction, refreshSentMessagesAction,
@@ -394,8 +395,7 @@ final class ClanMessagesPanel extends PluginPanel
 	private void addNavigationButton(String title, String iconType, JPanel component, String pageKey, String tooltip)
 	{
 		component.setMinimumSize(new Dimension(0, 0));
-		if (component instanceof MvpPanel || component instanceof PbPanel
-			|| component == staffTab || component == bingoTab)
+		if (component instanceof MvpPanel || component == bingoTab)
 		{
 			// These sections already own their scrolling. Wrapping them in another
 			// scroll pane makes the inner pane consume wheel events without moving.
@@ -403,7 +403,7 @@ final class ClanMessagesPanel extends PluginPanel
 		}
 		else
 		{
-			mainCards.add(pageScroll(component), pageKey);
+			mainCards.add(page(component, false), pageKey);
 		}
 		LiveOnTheme.PillButton button = new LiveOnTheme.PillButton(title, createUiIcon(iconType));
 		button.setName(pageKey);
@@ -426,10 +426,34 @@ final class ClanMessagesPanel extends PluginPanel
 		navigationGrid.add(button, constraints);
 	}
 
-	/** The bar always has its place, so that the page does not get narrower when it becomes longer. */
+	/** A section opens below its button, which can be the last thing in sight. */
+	private static void scrollIntoView(JPanel section)
+	{
+		SwingUtilities.invokeLater(() ->
+		{
+			java.awt.Container page = SwingUtilities.getAncestorOfClass(JScrollPane.class, section);
+			if (page != null) page.validate();
+			section.scrollRectToVisible(new Rectangle(0, 0, section.getWidth(), section.getHeight()));
+		});
+	}
+
+	private JScrollPane page(JPanel component, boolean fillHeight)
+	{
+		return pages.computeIfAbsent(component, content -> pageScroll(content, fillHeight));
+	}
+
 	static JScrollPane pageScroll(JPanel component)
 	{
-		ViewportWidthPanel viewportContent = new ViewportWidthPanel();
+		return pageScroll(component, false);
+	}
+
+	/**
+	 * The bar always has its place, so that the page does not get narrower when it becomes longer.
+	 * {@code fillHeight} stretches a short page to the bottom of the panel.
+	 */
+	static JScrollPane pageScroll(JPanel component, boolean fillHeight)
+	{
+		ViewportWidthPanel viewportContent = new ViewportWidthPanel(fillHeight);
 		viewportContent.add(component, BorderLayout.CENTER);
 		JScrollPane pageScroll = new JScrollPane(viewportContent)
 		{
@@ -456,14 +480,38 @@ final class ClanMessagesPanel extends PluginPanel
 		pageScroll.setVerticalScrollBarPolicy(JScrollPane.VERTICAL_SCROLLBAR_ALWAYS);
 		pageScroll.getVerticalScrollBar().setUnitIncrement(16);
 		pageScroll.setMinimumSize(new Dimension(0, 0));
+		passWheelToPage(component, pageScroll);
 		return pageScroll;
+	}
+
+	/** A table or text box inside the page keeps the wheel even with nothing left to scroll: then the page moves. */
+	private static void passWheelToPage(java.awt.Container container, JScrollPane page)
+	{
+		for (Component child : container.getComponents())
+		{
+			if (child instanceof JScrollPane)
+			{
+				JScrollPane inner = (JScrollPane) child;
+				inner.addMouseWheelListener(event ->
+				{
+					javax.swing.JScrollBar bar = inner.getVerticalScrollBar();
+					boolean moves = bar.isVisible() && (event.getWheelRotation() < 0 ? bar.getValue() > bar.getMinimum()
+						: bar.getValue() + bar.getVisibleAmount() < bar.getMaximum());
+					if (!moves) page.dispatchEvent(SwingUtilities.convertMouseEvent(inner, event, page));
+				});
+			}
+			else if (child instanceof java.awt.Container) passWheelToPage((java.awt.Container) child, page);
+		}
 	}
 
 	private static final class ViewportWidthPanel extends JPanel implements Scrollable
 	{
-		private ViewportWidthPanel()
+		private final boolean fillHeight;
+
+		private ViewportWidthPanel(boolean fillHeight)
 		{
 			super(new BorderLayout());
+			this.fillHeight = fillHeight;
 			setMinimumSize(new Dimension(0, 0));
 		}
 
@@ -471,7 +519,10 @@ final class ClanMessagesPanel extends PluginPanel
 		@Override public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) { return 16; }
 		@Override public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) { return Math.max(16, visibleRect.height - 16); }
 		@Override public boolean getScrollableTracksViewportWidth() { return true; }
-		@Override public boolean getScrollableTracksViewportHeight() { return false; }
+		@Override public boolean getScrollableTracksViewportHeight()
+		{
+			return fillHeight && getParent() != null && getParent().getHeight() > getPreferredSize().height;
+		}
 	}
 
 	private void selectPage(String pageKey)
@@ -566,11 +617,11 @@ final class ClanMessagesPanel extends PluginPanel
 		welcome.add(accessMessage);
 		welcome.add(Box.createVerticalStrut(14));
 		JLabel description = new JLabel(
-			"<html><center>Acompanhe a disputa pelos MVPs<br>"
+			"<html><div style='width:147px;text-align:center'>Acompanhe a disputa pelos MVPs<br>"
 				+ "Confira os melhores PBs do clã<br>"
 				+ "Saiba quem está ao vivo na Twitch<br>"
 				+ "Atualize seu rank automaticamente<br>"
-				+ "Receba os comunicados oficiais do clã.</center></html>",
+				+ "Receba os comunicados oficiais do clã.</div></html>",
 			SwingConstants.CENTER);
 		description.setForeground(new java.awt.Color(185, 185, 185));
 		description.setAlignmentX(Component.CENTER_ALIGNMENT);
@@ -592,6 +643,7 @@ final class ClanMessagesPanel extends PluginPanel
 		{
 			if (verifyButton != null)
 			{
+				if (verifyTimer != null) verifyTimer.stop();
 				verifyButton.setEnabled(enabled);
 				if (enabled) verifyButton.setText("Verificar agora");
 			}
@@ -603,9 +655,12 @@ final class ClanMessagesPanel extends PluginPanel
 		SwingUtilities.invokeLater(() ->
 		{
 			if (verifyButton == null) return;
+			// Two countdowns at once would fight over the text and enable the button too soon.
+			if (verifyTimer != null) verifyTimer.stop();
 			verifyButton.setEnabled(false);
 			final int[] remaining = { seconds };
 			javax.swing.Timer timer = new javax.swing.Timer(1000, null);
+			verifyTimer = timer;
 			timer.addActionListener(e ->
 			{
 				remaining[0]--;
@@ -664,8 +719,8 @@ final class ClanMessagesPanel extends PluginPanel
 		composerOptions.add(pinBroadcast, BorderLayout.SOUTH);
 		composerHeader.add(composerOptions, BorderLayout.SOUTH);
 		publisher.add(composerHeader, BorderLayout.NORTH);
-		broadcastMode.addActionListener(event -> pinBroadcast.setVisible(true));
-		clanMode.addActionListener(event -> pinBroadcast.setVisible(false));
+		broadcastMode.addActionListener(event -> pinBroadcast.setEnabled(true));
+		clanMode.addActionListener(event -> pinBroadcast.setEnabled(false));
 		composer.setLineWrap(true);
 		composer.setWrapStyleWord(true);
 		composer.setBackground(LiveOnTheme.CARD);
@@ -938,6 +993,7 @@ final class ClanMessagesPanel extends PluginPanel
 		{
 			boolean expanded = !eventStaffSection.isVisible();
 			eventStaffSection.setVisible(expanded);
+			if (expanded) scrollIntoView(eventStaffSection);
 			overlayToggle.setText(expanded ? "▾ Overlay do bingo" : "▸ Overlay do bingo");
 			overlayFooter.revalidate();
 			overlayFooter.repaint();
@@ -961,6 +1017,7 @@ final class ClanMessagesPanel extends PluginPanel
 		mvpBody.add(mvpManagementTab, BorderLayout.CENTER);
 		mvpBody.setPreferredSize(new Dimension(190, 300));
 		mvpBody.setMaximumSize(new Dimension(Integer.MAX_VALUE, 300));
+		mvpBody.setAlignmentX(Component.LEFT_ALIGNMENT);
 		mvpBody.setVisible(false);
 
 		JButton mvpToggle = new JButton("▸ MVP");
@@ -974,6 +1031,7 @@ final class ClanMessagesPanel extends PluginPanel
 		{
 			boolean expanded = !mvpBody.isVisible();
 			mvpBody.setVisible(expanded);
+			if (expanded) scrollIntoView(mvpBody);
 			mvpToggle.setText(expanded ? "▾ MVP" : "▸ MVP");
 			mvpFooter.revalidate();
 			mvpFooter.repaint();
@@ -1007,8 +1065,9 @@ final class ClanMessagesPanel extends PluginPanel
 		panel.add(field);
 	}
 
-	private void addStaffSection(String title, java.awt.Component component, String tooltip, String iconType)
+	private void addStaffSection(String title, JPanel content, String tooltip, String iconType)
 	{
+		JScrollPane component = page(content, true);
 		staffSections.addTab(title, component);
 		JButton button = new JButton(createUiIcon(iconType));
 		button.setToolTipText(tooltip);
@@ -1039,7 +1098,7 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		java.awt.Component selected = staffSections.getSelectedComponent();
 		staffSections.removeAll();
-		addStaffSection("Ranks", rankRequestsPage, "Solicitações de rank", "requests");
+		addStaffSection("Ranks", rankRequestsTab, "Solicitações de rank", "requests");
 		addStaffSection("Broadcast", messagesStaffSection, "Enviar broadcasts e mensagens", "message");
 		addStaffSection("Lives", livesStaffSection, "Gerenciar canais da Twitch", "live");
 		addStaffSection("Bingo", bingoStaffSection, "Bingo e overlay do evento", "bingo");
@@ -1095,7 +1154,7 @@ final class ClanMessagesPanel extends PluginPanel
 			navigationButtons.clear();
 			if (!authenticated)
 			{
-				mainCards.add(accessTab, "access");
+				mainCards.add(page(accessTab, true), "access");
 				mainArea.add(mainCards, BorderLayout.CENTER);
 				mainCardsLayout.show(mainCards, "access");
 				mainArea.revalidate();
@@ -1126,6 +1185,7 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		SwingUtilities.invokeLater(() ->
 		{
+			if (verifyTimer != null) verifyTimer.stop();
 			verifyButton.setEnabled(true);
 			verifyButton.setText("Verificar agora");
 			if (disabled)
@@ -1232,11 +1292,11 @@ final class ClanMessagesPanel extends PluginPanel
 			{
 				clanMode.setSelected(true);
 				pinBroadcast.setSelected(false);
-				pinBroadcast.setVisible(false);
+				pinBroadcast.setEnabled(false);
 			}
 			else
 			{
-				pinBroadcast.setVisible(broadcastMode.isSelected());
+				pinBroadcast.setEnabled(broadcastMode.isSelected());
 			}
 			staffTab.revalidate();
 			staffTab.repaint();
@@ -1256,7 +1316,7 @@ final class ClanMessagesPanel extends PluginPanel
 			}
 			else
 			{
-				accessMessage.setText("<html><center>" + text + "</center></html>");
+				accessMessage.setText(centered(text));
 				accessMessage.setVisible(true);
 			}
 		});
@@ -1298,12 +1358,24 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		ranksTab.setRankRequestState(pending, cooldownSeconds);
 	}
+	private static String centered(String text)
+	{
+		return "<html><div style='width:147px;text-align:center'>" + text + "</div></html>";
+	}
+
+	/** Longer messages take a second line instead of being cut. */
+	private void setFooterStatus(String text)
+	{
+		boolean fits = text == null || footerStatus.getFontMetrics(footerStatus.getFont()).stringWidth(text) <= PluginPanel.PANEL_WIDTH - 35;
+		footerStatus.setText(fits ? text : centered(text));
+	}
+
 	void setStatus(String text)
 	{
 		SwingUtilities.invokeLater(() ->
 		{
 			status.setText(text);
-			footerStatus.setText(text);
+			setFooterStatus(text);
 			ranksTab.setStatus(text);
 		});
 	}
@@ -1312,7 +1384,7 @@ final class ClanMessagesPanel extends PluginPanel
 		SwingUtilities.invokeLater(() ->
 		{
 			status.setText(text);
-			footerStatus.setText(text);
+			setFooterStatus(text);
 			ranksTab.setStatusSuccess(text);
 		});
 	}
@@ -1364,14 +1436,17 @@ final class ClanMessagesPanel extends PluginPanel
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			currentSentMessages = new java.util.ArrayList<>(sentMessages);
-			sentMessagesModel.setRowCount(0);
-			for (StaffSentMessage sentMessage : sentMessages)
+			TableSelection.refill(sentMessagesTable, currentSentMessages, sentMessages, sentMessage -> sentMessage.id, () ->
 			{
-				String compactMode = "CLAN".equalsIgnoreCase(sentMessage.mode) ? "Clan" : "Broadcast";
-				if (sentMessage.isPinned()) compactMode += " •";
-				sentMessagesModel.addRow(new Object[]{sentMessage.author == null ? "—" : sentMessage.author, compactMode, sentMessage.message});
-			}
+				sentMessagesModel.setRowCount(0);
+				for (StaffSentMessage sentMessage : sentMessages)
+				{
+					String compactMode = "CLAN".equalsIgnoreCase(sentMessage.mode) ? "Clan" : "Broadcast";
+					if (sentMessage.isPinned()) compactMode += " •";
+					sentMessagesModel.addRow(new Object[]{sentMessage.author == null ? "—" : sentMessage.author, compactMode, sentMessage.message});
+				}
+			});
+			currentSentMessages = new java.util.ArrayList<>(sentMessages);
 			sentMessagesStatus.setText(sentMessages.size() + " mensagem(ns)");
 		});
 	}
@@ -1472,7 +1547,7 @@ final class ClanMessagesPanel extends PluginPanel
 
 	boolean isPinSelected()
 	{
-		return pinBroadcast.isSelected();
+		return broadcastMode.isSelected() && pinBroadcast.isSelected();
 	}
 
 	static final class StaffSentMessage

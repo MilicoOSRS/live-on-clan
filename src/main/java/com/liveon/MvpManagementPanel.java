@@ -78,12 +78,13 @@ final class MvpManagementPanel extends JPanel
 	{
 		SwingUtilities.invokeLater(() ->
 		{
-			members = updated == null ? new ArrayList<>() : new ArrayList<>(updated);
-			model.setRowCount(0);
-			for (MvpMember member : members)
+			List<MvpMember> received = updated == null ? new ArrayList<>() : new ArrayList<>(updated);
+			TableSelection.refill(table, members, received, member -> member.id, () ->
 			{
-				model.addRow(new Object[]{member.playerName});
-			}
+				model.setRowCount(0);
+				for (MvpMember member : received) model.addRow(new Object[]{member.playerName});
+			});
+			members = received;
 			status.setText(members.size() + " MVP(s)");
 		});
 	}
