@@ -34,6 +34,11 @@ tasks.withType(JavaCompile).configureEach {
 	options.release.set(11)
 }
 
+// The panels keep small files in the RuneLite folder; tests must not touch the real one.
+test {
+	systemProperty 'user.home', temporaryDir.absolutePath
+}
+
 tasks.register('run', JavaExec) {
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass = pluginMainClass
