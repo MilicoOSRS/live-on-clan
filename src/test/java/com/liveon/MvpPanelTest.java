@@ -234,6 +234,94 @@ public class MvpPanelTest
 			longName.replace("<br>", " ").replaceAll("</?html>", ""));
 	}
 
+	@Test
+	public void longNamesAreNeverCutByWideValues() throws Exception
+	{
+		String entry = "{\"player_name\":\"AmigoDoJacob\",\"account_type\":\"ironman\",\"total\":12345.6,\"gained\":";
+		MvpEfficiencyRanking data = ranking("{\"ranking\":[" + entry + "1834.5,\"position\":1}," + entry
+			+ "1217.3,\"position\":2}],\"own\":" + entry + "1234.5,\"position\":137}}");
+		MvpPanel[] panel = new MvpPanel[1];
+		SwingUtilities.invokeAndWait(() -> {
+			panel[0] = new MvpPanel();
+			panel[0].updateEfficiencyRankings(java.util.Arrays.asList(data.ranking), data.own,
+				java.util.Collections.emptyList(), null);
+			panel[0].toggleEfficiencyExpansion("AmigoDoJacob", MvpCategory.EHB);
+		});
+		SwingUtilities.invokeAndWait(() -> { });
+		SwingUtilities.invokeAndWait(() -> {
+			((javax.swing.JTabbedPane) panel[0].getComponent(0)).setSelectedIndex(1);
+			panel[0].setSize(net.runelite.client.ui.PluginPanel.PANEL_WIDTH - 10, 700);
+			// The names pick their font once they know their width, so the second pass is the one on screen.
+			layOut(panel[0]);
+			layOut(panel[0]);
+			java.util.List<String> cut = new java.util.ArrayList<>();
+			collectCut(((javax.swing.JTabbedPane) panel[0].getComponent(0)).getComponentAt(1), cut);
+			Assert.assertEquals(java.util.Collections.emptyList(), cut);
+		});
+	}
+
+	@Test
+	public void theFirstDayOfTheMonthIsNotCut() throws Exception
+	{
+		MvpEfficiencyRanking nobody = ranking("{\"ranking\":[]}");
+		MvpPanel[] panel = new MvpPanel[1];
+		SwingUtilities.invokeAndWait(() -> {
+			panel[0] = new MvpPanel();
+			panel[0].updateDropRanking(java.util.Collections.emptyList(), null);
+			panel[0].updateEfficiencyRankings(java.util.Collections.emptyList(), null, java.util.Collections.emptyList(), null);
+			panel[0].updateCollections(nobody, nobody);
+		});
+		SwingUtilities.invokeAndWait(() -> { });
+		SwingUtilities.invokeAndWait(() -> {
+			javax.swing.JTabbedPane tabs = (javax.swing.JTabbedPane) panel[0].getComponent(0);
+			panel[0].setSize(net.runelite.client.ui.PluginPanel.PANEL_WIDTH - 10, 700);
+			java.util.List<String> cut = new java.util.ArrayList<>();
+			for (int index = 0; index < 5; index++)
+			{
+				tabs.setSelectedIndex(index);
+				layOut(panel[0]);
+				collectCut(tabs.getComponentAt(index), cut);
+			}
+			Assert.assertEquals(java.util.Collections.emptyList(), cut);
+		});
+	}
+
+	@Test
+	public void theMonthOnTopFollowsTheCalendar() throws Exception
+	{
+		MvpPanel[] panel = new MvpPanel[1];
+		SwingUtilities.invokeAndWait(() -> panel[0] = new MvpPanel());
+		for (String[] month : new String[][]{{"2027-01-01T02:59:00Z", "Dezembro"}, {"2027-01-01T03:00:00Z", "Janeiro"}})
+		{
+			panel[0].setClock(java.time.Clock.fixed(java.time.Instant.parse(month[0]),
+				java.time.ZoneId.of("America/Sao_Paulo")));
+			panel[0].updateDropRanking(java.util.Collections.emptyList(), null);
+			SwingUtilities.invokeAndWait(() -> { });
+			Assert.assertTrue(texts(panel[0], 0).contains(month[1] + " · 1m+"));
+			Assert.assertTrue(texts(panel[0], 4).contains(month[1] + " · pets novos"));
+		}
+	}
+
+	private static void layOut(java.awt.Component component)
+	{
+		if (!(component instanceof java.awt.Container)) return;
+		component.doLayout();
+		for (java.awt.Component child : ((java.awt.Container) component).getComponents()) layOut(child);
+	}
+
+	private static void collectCut(java.awt.Component component, java.util.List<String> cut)
+	{
+		if (!component.isVisible()) return;
+		if (component instanceof javax.swing.JLabel && component.getPreferredSize().width > component.getWidth())
+		{
+			cut.add(((javax.swing.JLabel) component).getText());
+		}
+		if (component instanceof java.awt.Container)
+		{
+			for (java.awt.Component child : ((java.awt.Container) component).getComponents()) collectCut(child, cut);
+		}
+	}
+
 	private static MvpEfficiencyRanking ranking(String json)
 	{
 		return new com.google.gson.Gson().fromJson(json, MvpEfficiencyRanking.class);

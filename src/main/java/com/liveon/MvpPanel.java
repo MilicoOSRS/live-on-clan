@@ -63,12 +63,17 @@ final class MvpPanel extends JPanel
 	/** What the tab pane adds on both sides of each tab button. */
 	private static final int TAB_PADDING = 17;
 	private static final int LEADER_ICON = 22;
+	/** Room for the place, movement, name and value of a row: the sidebar minus every margin around them. */
+	private static final int ROW_WIDTH = net.runelite.client.ui.PluginPanel.PANEL_WIDTH - 48;
 	private static final Font META_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
 	private static final Icon IRONMAN_ICON = officialIronIcon("ironman.png");
 	private static final Icon HARDCORE_IRONMAN_ICON = officialIronIcon("hardcore_ironman.png");
 	private static final Icon ULTIMATE_IRONMAN_ICON = officialIronIcon("ultimate_ironman.png");
 	private final java.util.Map<MvpCategory, BufferedImage> icons = new java.util.EnumMap<>(MvpCategory.class);
 	private Runnable updateTabs;
+	/** The line above each ranking and what follows the month in it. */
+	private final java.util.Map<JLabel, String> monthLabels = new java.util.LinkedHashMap<>();
+	private java.time.Clock clock = java.time.Clock.system(java.time.ZoneId.of("America/Sao_Paulo"));
 	private final JPanel dropEntries = new WidthTrackingPanel();
 	private final JLabel monthTotalLabel = new JLabel();
 	/** EHB, EHP, Logs and Pets share one layout: a list, a pinned own row and the last data of each. */
@@ -248,9 +253,7 @@ final class MvpPanel extends JPanel
 		header.setBackground(PANEL_BACKGROUND);
 		header.setBorder(BorderFactory.createEmptyBorder(10, 11, 4, 11));
 		header.setAlignmentX(Component.LEFT_ALIGNMENT);
-		JLabel meta = new JLabel(monthName() + " · 1m+");
-		meta.setForeground(LiveOnTheme.TEXT_MUTED);
-		meta.setFont(LiveOnTheme.small());
+		JLabel meta = createMonthLabel("1m+");
 		monthTotalLabel.setForeground(LiveOnTheme.TEXT_MUTED);
 		monthTotalLabel.setFont(LiveOnTheme.small());
 		monthTotalLabel.setVisible(false);
@@ -259,7 +262,28 @@ final class MvpPanel extends JPanel
 		return header;
 	}
 
-	private static String monthName()
+	private JLabel createMonthLabel(String description)
+	{
+		JLabel label = new JLabel(monthName() + " · " + description);
+		label.setForeground(LiveOnTheme.TEXT_MUTED);
+		label.setFont(LiveOnTheme.small());
+		monthLabels.put(label, description);
+		return label;
+	}
+
+	/** RuneLite can stay open when the month turns. */
+	private void refreshMonthLabels()
+	{
+		String month = monthName();
+		SwingUtilities.invokeLater(() -> monthLabels.forEach((label, description) -> label.setText(month + " · " + description)));
+	}
+
+	void setClock(java.time.Clock clock)
+	{
+		this.clock = clock;
+	}
+
+	private String monthName()
 	{
 		String name = clanMonth().getMonth().getDisplayName(TextStyle.FULL, new Locale("pt", "BR"));
 		return name.substring(0, 1).toUpperCase(new Locale("pt", "BR")) + name.substring(1);
@@ -294,14 +318,12 @@ final class MvpPanel extends JPanel
 		footer.setVisible(false);
 	}
 
-	private static JPanel createRankingHeader(String description)
+	private JPanel createRankingHeader(String description)
 	{
 		JPanel header = new JPanel(new BorderLayout(6, 0));
 		header.setBackground(PANEL_BACKGROUND);
 		header.setBorder(BorderFactory.createEmptyBorder(10, 11, 4, 11));
-		JLabel meta = new JLabel(monthName() + " · " + description);
-		meta.setForeground(LiveOnTheme.TEXT_MUTED);
-		meta.setFont(LiveOnTheme.small());
+		JLabel meta = createMonthLabel(description);
 		header.add(meta, BorderLayout.CENTER);
 		return header;
 	}
@@ -333,6 +355,7 @@ final class MvpPanel extends JPanel
 		if (month.equals(dropDataMonth) && updatedRanking.equals(liveRanking)
 			&& Objects.equals(own, liveOwnDrop)) return;
 		dropDataMonth = month;
+		refreshMonthLabels();
 		liveRanking = updatedRanking;
 		liveOwnDrop = own;
 		applyDropPositionChanges(liveRanking, own);
@@ -354,8 +377,9 @@ final class MvpPanel extends JPanel
 			dropEntries.removeAll();
 			if (topTen.isEmpty())
 			{
-				JLabel empty = new JLabel("Nenhum drop de 1m+ registrado.", SwingConstants.CENTER);
+				JLabel empty = new JLabel("Nenhum drop de 1m+ no mês.", SwingConstants.CENTER);
 				empty.setForeground(LiveOnTheme.TEXT_MUTED);
+				empty.setFont(LiveOnTheme.regular());
 				empty.setBorder(BorderFactory.createEmptyBorder(24, 4, 4, 4));
 				dropEntries.add(empty);
 			}
@@ -392,6 +416,7 @@ final class MvpPanel extends JPanel
 		String month = clanMonth().toString();
 		boolean newMonth = !month.equals(efficiencyDataMonth);
 		efficiencyDataMonth = month;
+		if (newMonth) refreshMonthLabels();
 		updateGains(MvpCategory.EHB, ranking(ehb, ownEhb), newMonth);
 		updateGains(MvpCategory.EHP, ranking(ehp, ownEhp), newMonth);
 	}
@@ -446,6 +471,7 @@ final class MvpPanel extends JPanel
 		{
 			JLabel empty = new JLabel(known ? emptyText(category) : "Ranking ainda não disponível.", SwingConstants.CENTER);
 			empty.setForeground(LiveOnTheme.TEXT_MUTED);
+			empty.setFont(LiveOnTheme.regular());
 			empty.setBorder(BorderFactory.createEmptyBorder(24, 4, 4, 4));
 			target.add(empty);
 		}
@@ -478,9 +504,9 @@ final class MvpPanel extends JPanel
 	{
 		switch (category)
 		{
-			case LOGS: return "Nenhum item novo este mês ainda.";
-			case PETS: return "Nenhum pet este mês ainda.";
-			default: return "Nenhum ganho mensal disponível no WOM.";
+			case LOGS: return "Nenhum item novo no mês.";
+			case PETS: return "Nenhum pet novo no mês.";
+			default: return "Nenhum ganho no mês.";
 		}
 	}
 
@@ -571,7 +597,7 @@ final class MvpPanel extends JPanel
 		}
 		if (shown.isEmpty())
 		{
-			JLabel unavailable = new JLabel("Sem ganhos neste mês");
+			JLabel unavailable = new JLabel(wrapped("Sem ganhos neste mês", detailsWidth(leftPadding)));
 			unavailable.setFont(META_FONT);
 			unavailable.setForeground(LiveOnTheme.TEXT_MUTED);
 			details.add(unavailable);
@@ -663,7 +689,8 @@ final class MvpPanel extends JPanel
 		JPanel bubble = new JPanel(new BorderLayout(4, 0));
 		bubble.setBackground(LiveOnTheme.CARD);
 		bubble.setAlignmentX(Component.LEFT_ALIGNMENT);
-		JLabel label = new JLabel("Total da conta");
+		JLabel label = new JLabel("Total");
+		label.setToolTipText("Total da conta");
 		label.setFont(META_FONT);
 		label.setForeground(LiveOnTheme.TEXT_MUTED);
 		JLabel value = new JLabel(formatHours(total));
@@ -850,9 +877,9 @@ final class MvpPanel extends JPanel
 		return RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan").resolve("mvp-positions.properties");
 	}
 
-	private static YearMonth clanMonth()
+	private YearMonth clanMonth()
 	{
-		return YearMonth.now(java.time.ZoneId.of("America/Sao_Paulo"));
+		return YearMonth.now(clock);
 	}
 
 	private static int parseCachedInt(String value)
@@ -953,24 +980,31 @@ final class MvpPanel extends JPanel
 		value.setFont(LiveOnTheme.bold());
 		// Name shares its line only with the short value; the wider "+X à frente" goes under it,
 		// so long names are not cut by a wide value column.
+		int width = detailsWidth(LEADER_ICON + 8);
+		boolean sharesLine = fitsBeside(name, value, 6, width);
 		JPanel nameLine = new JPanel(new BorderLayout(6, 0));
 		nameLine.add(name, BorderLayout.CENTER);
-		nameLine.add(value, BorderLayout.EAST);
+		if (sharesLine) nameLine.add(value, BorderLayout.EAST);
 		JPanel captionLine = new JPanel(new BorderLayout(6, 0));
 		JPanel title = new JPanel(new BorderLayout(4, 0));
 		title.add(tag, BorderLayout.WEST);
 		title.add(caption, BorderLayout.CENTER);
 		captionLine.add(title, BorderLayout.WEST);
+		if (!sharesLine) captionLine.add(value, BorderLayout.EAST);
+		JPanel identity = new JPanel(new GridLayout(0, 1, 0, 1));
+		identity.add(nameLine);
+		identity.add(captionLine);
 		if (leadText != null)
 		{
 			JLabel ahead = new JLabel(leadText, SwingConstants.RIGHT);
 			ahead.setForeground(LiveOnTheme.TEXT_FAINT);
 			ahead.setFont(LiveOnTheme.small());
-			captionLine.add(ahead, BorderLayout.EAST);
+			if (sharesLine && title.getPreferredSize().width + 6 + ahead.getPreferredSize().width <= width)
+			{
+				captionLine.add(ahead, BorderLayout.EAST);
+			}
+			else identity.add(ahead);
 		}
-		JPanel identity = new JPanel(new GridLayout(0, 1, 0, 1));
-		identity.add(nameLine);
-		identity.add(captionLine);
 		summary.add(badge, BorderLayout.WEST);
 		summary.add(identity, BorderLayout.CENTER);
 		card.add(summary, BorderLayout.NORTH);
@@ -1025,9 +1059,26 @@ final class MvpPanel extends JPanel
 		value.setForeground(LiveOnTheme.TEXT);
 		value.setFont(LiveOnTheme.bold());
 		summary.add(left, BorderLayout.WEST);
-		summary.add(name, BorderLayout.CENTER);
-		summary.add(value, BorderLayout.EAST);
+		if (fitsBeside(name, value, 4, ROW_WIDTH - left.getPreferredSize().width - 4))
+		{
+			summary.add(name, BorderLayout.CENTER);
+			summary.add(value, BorderLayout.EAST);
+			return summary;
+		}
+		JPanel lines = new JPanel(new GridLayout(0, 1, 0, 1));
+		lines.setOpaque(false);
+		lines.add(name);
+		lines.add(value);
+		summary.add(lines, BorderLayout.CENTER);
 		return summary;
+	}
+
+	/** Whether a name fits next to its value, at least in the small font; if not, the value goes under it. */
+	private static boolean fitsBeside(JLabel name, JLabel value, int gap, int width)
+	{
+		int smallName = name.getPreferredSize().width - name.getFontMetrics(name.getFont()).stringWidth(name.getText())
+			+ name.getFontMetrics(LiveOnTheme.small()).stringWidth(name.getText());
+		return smallName + gap + value.getPreferredSize().width <= width;
 	}
 
 	/** Top-25 rows only need two digits; "Sua posição" can be 100+ and must not be cut to "...". */
