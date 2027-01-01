@@ -6,6 +6,7 @@ import java.nio.file.Paths;
 import java.util.Collections;
 import net.runelite.client.RuneLite;
 import net.runelite.client.util.Filepath;
+import okhttp3.Request;
 import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.Test;
@@ -66,5 +67,12 @@ public class DataDirectoryTest
 			assertTrue(directory.joinSegment("mvp-positions.properties").isFile());
 			assertFalse(directory.joinSegment("mvp-positions.properties.tmp").exists());
 		}
+	}
+
+	@Test public void everyRequestSaysWhichPluginIsAsking()
+	{
+		Request request = new Request.Builder().url("https://example.invalid/").header("User-Agent", "RuneLite/1.13.10").build();
+		assertEquals("RuneLite/1.13.10 Live-On-RuneLite-Plugin (+https://github.com/MilicoOSRS/live-on-clan)",
+			ClanMessagesPlugin.identified(request).header("User-Agent"));
 	}
 }

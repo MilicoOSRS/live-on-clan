@@ -166,7 +166,7 @@ public class ClanMessagesPlugin extends Plugin
 	private static final long EHB_RATES_RETRY_MILLIS = 5 * 60_000;
 	private static final String RANK_MEMORY_KEY = "rankItems.";
 	private static final String AGENDA_REMINDERS_KEY = "agendaReminders";
-	private static final String WOM_USER_AGENT = "Live-On-RuneLite-Plugin";
+	private static final String USER_AGENT = "Live-On-RuneLite-Plugin (+https://github.com/MilicoOSRS/live-on-clan)";
 	// Drop exceptions modelled after Dink's loot filters. A trailing '*' matches
 	// item variants. Official RuneLite loot events remain the source of truth.
 	private static final List<String> DROP_ITEM_ALLOWLIST = java.util.Arrays.asList(
@@ -452,7 +452,8 @@ public class ClanMessagesPlugin extends Plugin
 			AccountLink link = accountLink;
 			if (link != null) link.refresh();
 		});
-		clanHttp = okHttpClient.newBuilder().addNetworkInterceptor(linkKeys).build();
+		clanHttp = okHttpClient.newBuilder().addNetworkInterceptor(linkKeys)
+			.addNetworkInterceptor(chain -> chain.proceed(identified(chain.request()))).build();
 		accountLink = new AccountLink(clanHttp, gson, executor, this::serverBaseUrl, linkKeys, LinkBrowser::browse,
 			this::onAccountLink, TimeUnit.SECONDS.toMillis(AccountLink.CHECK_SECONDS));
 		syncClient = new SyncClient(clanHttp, gson);
@@ -516,6 +517,13 @@ public class ClanMessagesPlugin extends Plugin
 			log.warn("Live On has no data directory", exception);
 			return null;
 		}
+	}
+
+	/** RuneLite's own User-Agent plus the plugin, so the servers can tell who is asking. */
+	static Request identified(Request request)
+	{
+		String client = request.header("User-Agent");
+		return request.newBuilder().header("User-Agent", client == null ? USER_AGENT : client + " " + USER_AGENT).build();
 	}
 
 	@Override
@@ -6601,7 +6609,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		Request request = new Request.Builder().url(new HttpUrl.Builder()
 			.scheme("https").host("api.wiseoldman.net").addPathSegments("v2/efficiency/rates")
 			.addQueryParameter("metric", "ehb").addQueryParameter("type", type).build())
-			.header("Accept", "application/json").header("User-Agent", WOM_USER_AGENT).get().build();
+			.header("Accept", "application/json").get().build();
 		okhttp3.Call call = clanHttp.newCall(request);
 		call.timeout().timeout(MEMBERSHIP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 		call.enqueue(new okhttp3.Callback()
@@ -6633,7 +6641,7 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 		if (!ehbLookup.begin(accountKey, System.currentTimeMillis())) return;
 		Request request = new Request.Builder().url(new HttpUrl.Builder()
 			.scheme("https").host("api.wiseoldman.net").addPathSegments("v2/players").addPathSegment(playerName).build())
-			.header("Accept", "application/json").header("User-Agent", WOM_USER_AGENT).get().build();
+			.header("Accept", "application/json").get().build();
 		okhttp3.Call call = clanHttp.newCall(request);
 		call.timeout().timeout(MEMBERSHIP_TIMEOUT_SECONDS, TimeUnit.SECONDS);
 		call.enqueue(new okhttp3.Callback()
@@ -6800,7 +6808,6 @@ private static void appendChatText(ChatMessageBuilder builder, Color color, Stri
 				.addQueryParameter("limit", "50")
 				.build())
 				.header("Accept", "application/json")
-				.header("User-Agent", WOM_USER_AGENT)
 				.get()
 				.build();
 		String source = askServer ? "Clan server" : "WOM";
