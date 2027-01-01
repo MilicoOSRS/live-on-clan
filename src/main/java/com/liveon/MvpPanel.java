@@ -980,7 +980,8 @@ final class MvpPanel extends JPanel
 		value.setFont(LiveOnTheme.bold());
 		// Name shares its line only with the short value; the wider "+X à frente" goes under it,
 		// so long names are not cut by a wide value column.
-		int width = detailsWidth(LEADER_ICON + 8);
+		// A big climb makes the column of the crown wider.
+		int width = detailsWidth(LEADER_ICON + 8) - Math.max(0, badge.getPreferredSize().width - LEADER_ICON);
 		boolean sharesLine = fitsBeside(name, value, 6, width);
 		JPanel nameLine = new JPanel(new BorderLayout(6, 0));
 		nameLine.add(name, BorderLayout.CENTER);
