@@ -170,10 +170,7 @@ final class AgendaSection extends JPanel
 
 	static JLabel label(String text, boolean bold)
 	{
-		JLabel label = new JLabel(text);
-		// Names come from the website: never let Swing read them as HTML.
-		label.putClientProperty("html.disable", Boolean.TRUE);
-		label.setText(text);
+		JLabel label = LiveOnTheme.plain(text);
 		if (bold) label.setFont(LiveOnTheme.bold());
 		return label;
 	}

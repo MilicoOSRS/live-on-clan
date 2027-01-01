@@ -13,11 +13,14 @@ import java.awt.RenderingHints;
 import java.awt.geom.RoundRectangle2D;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTabbedPane;
+import javax.swing.JTable;
 import javax.swing.border.AbstractBorder;
+import javax.swing.plaf.basic.BasicHTML;
 import javax.swing.plaf.basic.BasicTabbedPaneUI;
 import net.runelite.client.ui.FontManager;
 
@@ -71,6 +74,43 @@ final class LiveOnTheme
 		return FontManager.getRunescapeBoldFont();
 	}
 
+	/** For server text that goes inside our own HTML. */
+	static String escapeHtml(String value)
+	{
+		return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+	}
+
+	/** Swing reads any text that starts with "<html>" as HTML, so server text is shown with this. */
+	static JLabel plain(String text)
+	{
+		JLabel label = plain(new JLabel());
+		label.setText(text);
+		return label;
+	}
+
+	/** Must come before the text: Swing loads what the HTML asks for as soon as it is set. */
+	static <T extends JComponent> T plain(T component)
+	{
+		component.putClientProperty("html.disable", Boolean.TRUE);
+		return component;
+	}
+
+	static void plainCells(JTable table)
+	{
+		plain((JComponent) table.getDefaultRenderer(Object.class));
+	}
+
+	static void plainItems(JComboBox<?> combo)
+	{
+		plain((JComponent) combo.getRenderer());
+	}
+
+	/** A tooltip has no label to turn HTML off in. */
+	static String plainTooltip(String text)
+	{
+		return BasicHTML.isHTMLString(text) ? "<html>" + escapeHtml(text) + "</html>" : text;
+	}
+
 	/** A player name that goes down to the small font, never to "...", when its column is too narrow. */
 	static final class NameLabel extends JLabel
 	{
@@ -78,8 +118,9 @@ final class LiveOnTheme
 
 		NameLabel(String name, Font full)
 		{
-			super(name == null ? "" : name);
 			this.full = full;
+			plain(this);
+			setText(name == null ? "" : name);
 			setFont(full);
 		}
 

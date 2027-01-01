@@ -39,6 +39,7 @@ public class AccountLinkTest
 	private volatile int statusCode = 200;
 	private volatile int startCode = 201;
 	private volatile long expiresIn = 600;
+	private volatile String startAnswer;
 	private HttpServer server;
 	private HttpUrl base;
 	private ScheduledExecutorService executor;
@@ -63,7 +64,7 @@ public class AccountLinkTest
 			{
 				code = startCode;
 				pendingHash.set(new Gson().fromJson(body.toString("UTF-8"), JsonObject.class).get("keyHash").getAsString());
-				answer = "{\"code\":\"ABCD-EFGH\",\"expiresIn\":" + expiresIn + "}";
+				answer = startAnswer != null ? startAnswer : "{\"code\":\"ABCD-EFGH\",\"expiresIn\":" + expiresIn + "}";
 			}
 			else if (path.equals("/plugin-link/status"))
 			{
@@ -136,6 +137,24 @@ public class AccountLinkTest
 		get(base.resolve("/stats"), "Kenwood BR");
 		assertTrue(received.contains("/stats " + saved.get()));
 		assertEquals(1, opened.size());
+	}
+
+	@Test public void onlyACodeIsAcceptedAsACode() throws Exception
+	{
+		for (String code : new String[]{"\"<img src='http://127.0.0.1:9/x'>\"", "\"ABCD&x=1\"", "\"\"", "{}", "[1]", "null",
+			"\"../../conta\"", "\"ABCD-EFGH-ABCD-EFGH-ABCD\""})
+		{
+			shown.clear();
+			startAnswer = "{\"code\":" + code + "}";
+			link.login("Kenwood BR", null, saved::set);
+			waitFor("OPTIONAL:");
+			link.start();
+			waitFor("OPTIONAL:Não deu para linkar agora. Tente de novo.");
+			assertTrue(code, opened.isEmpty());
+		}
+		startAnswer = "{\"code\":\"ABCD-EFGH\",\"expiresIn\":{}}";
+		link.start();
+		waitFor("WAITING:ABCD-EFGH");
 	}
 
 	@Test public void aLinkedAccountOnAnotherComputerAsksForALink() throws Exception

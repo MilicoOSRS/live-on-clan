@@ -80,6 +80,8 @@ final class ClanTagsPanel extends JPanel
 		add(forms, BorderLayout.NORTH);
 
 		table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		LiveOnTheme.plainCells(table);
+		LiveOnTheme.plainItems(tag);
 		table.setAutoResizeMode(JTable.AUTO_RESIZE_ALL_COLUMNS);
 		JScrollPane tableScroll = new JScrollPane(table);
 		table.setPreferredScrollableViewportSize(new java.awt.Dimension(200, 120));

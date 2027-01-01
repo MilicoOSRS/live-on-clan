@@ -249,7 +249,7 @@ final class PbPanel extends JPanel
 	{
 		combo.setRenderer((list, value, index, selected, focused) ->
 		{
-			javax.swing.JLabel label = (javax.swing.JLabel) new javax.swing.DefaultListCellRenderer()
+			javax.swing.JLabel label = (javax.swing.JLabel) LiveOnTheme.plain(new javax.swing.DefaultListCellRenderer())
 				.getListCellRendererComponent(list, value, index, selected, focused);
 			if (value == null)
 			{
@@ -766,7 +766,7 @@ final class PbPanel extends JPanel
 			place.setForeground(medalColor(entry.position));
 		}
 		JLabel player = new LiveOnTheme.NameLabel(entry.player_name == null ? "—" : entry.player_name, LiveOnTheme.regular());
-		player.setToolTipText(entry.player_name);
+		player.setToolTipText(LiveOnTheme.plainTooltip(entry.player_name));
 		JLabel time = new JLabel(formatTime(entry.seconds), SwingConstants.RIGHT);
 		if (entry.position <= 3) time.setForeground(medalColor(entry.position));
 		row.add(place, BorderLayout.WEST); row.add(player, BorderLayout.CENTER); row.add(time, BorderLayout.EAST);

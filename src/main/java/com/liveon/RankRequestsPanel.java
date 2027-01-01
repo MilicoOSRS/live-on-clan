@@ -52,7 +52,8 @@ final class RankRequestsPanel extends JPanel
 			}
 		};
 		requestsTable = new JTable(tableModel);
-		requestsTable.getColumnModel().getColumn(1).setCellRenderer(new DefaultTableCellRenderer()
+		LiveOnTheme.plainCells(requestsTable);
+		requestsTable.getColumnModel().getColumn(1).setCellRenderer(LiveOnTheme.plain(new DefaultTableCellRenderer()
 		{
 			@Override
 			public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column)
@@ -63,7 +64,7 @@ final class RankRequestsPanel extends JPanel
 				label.setIcon(RankVisuals.rankIconFor(rankName));
 				return label;
 			}
-		});
+		}));
 		// Names have up to 12 characters and must fit whole.
 		int[] widths = {88, 81, 45};
 		for (int column = 0; column < widths.length; column++)

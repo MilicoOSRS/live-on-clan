@@ -113,6 +113,7 @@ final class LiveOnPanel extends JPanel
 		staffManagement.add(fields, BorderLayout.NORTH);
 
 		table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		LiveOnTheme.plainCells(table);
 		table.setPreferredScrollableViewportSize(new Dimension(200, 120));
 		staffManagement.add(new JScrollPane(table), BorderLayout.CENTER);
 		JButton refresh = new JButton("Atualizar");
@@ -224,12 +225,7 @@ final class LiveOnPanel extends JPanel
 		String message = visibleNotice(panelNotice, pinnedBroadcast);
 		pinnedNotice.setText(message == null || message.trim().isEmpty()
 			? "<html><font color='#ff981f'>&#128204; Aviso</font><br><font color='#a0a0a0'>Nenhum aviso fixado.</font></html>"
-			: "<html><font color='#ff981f'>&#128204; Aviso</font><br><div style='width:135px'>" + escapeHtml(message.trim()) + "</div></html>");
-	}
-
-	private static String escapeHtml(String value)
-	{
-		return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+			: "<html><font color='#ff981f'>&#128204; Aviso</font><br><div style='width:135px'>" + LiveOnTheme.escapeHtml(message.trim()) + "</div></html>");
 	}
 
 	void updateDropOfDay(RecentActivity drop)
@@ -407,25 +403,25 @@ final class LiveOnPanel extends JPanel
 		text.setOpaque(false);
 		text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
 		String tooltip = card.tooltip == null || card.tooltip.trim().isEmpty() ? null
-			: "<html>" + escapeHtml(card.tooltip).replace(String.valueOf((char) 10), "<br>") + "</html>";
+			: "<html>" + LiveOnTheme.escapeHtml(card.tooltip).replace(String.valueOf((char) 10), "<br>") + "</html>";
 		if ("CLAN_RECORD".equals(type))
 		{
-			JLabel caption = new JLabel(card.caption == null || card.caption.isEmpty()
+			JLabel caption = LiveOnTheme.plain(card.caption == null || card.caption.isEmpty()
 				? "Novo melhor tempo do clã" : card.caption);
 			caption.setForeground(LiveOnTheme.TEXT_FAINT);
 			caption.setFont(LiveOnTheme.small());
 			JLabel tag = null;
 			if (card.tag != null && !card.tag.trim().isEmpty())
 			{
-				tag = new JLabel(card.tag.trim());
+				tag = LiveOnTheme.plain(card.tag.trim());
 				tag.setForeground(LiveOnTheme.GOLD);
 				tag.setFont(LiveOnTheme.small());
 			}
-			JLabel titleLabel = new JLabel(card.title);
+			JLabel titleLabel = LiveOnTheme.plain(card.title);
 			titleLabel.setFont(LiveOnTheme.bold());
 			titleLabel.setForeground(LiveOnTheme.TEXT);
 			boolean titleFits = titleLabel.getPreferredSize().width <= CARD_TEXT_WIDTH;
-			JLabel bylineLabel = new JLabel(card.byline);
+			JLabel bylineLabel = LiveOnTheme.plain(card.byline);
 			bylineLabel.setForeground(LiveOnTheme.TEXT_MUTED);
 			// The tag goes on the first line that has room for it; if none has, it stays in the tooltip.
 			int tagWidth = tag == null ? 0 : tag.getPreferredSize().width + 6;
@@ -443,9 +439,9 @@ final class LiveOnPanel extends JPanel
 			return text;
 		}
 		addWrapped(text, card.title, true, LiveOnTheme.TEXT, tooltip);
-		JLabel name = new JLabel(card.byline);
+		JLabel name = LiveOnTheme.plain(card.byline);
 		name.setForeground(LiveOnTheme.TEXT_MUTED);
-		JLabel value = new JLabel(card.value);
+		JLabel value = LiveOnTheme.plain(card.value);
 		value.setForeground(LiveOnTheme.GOLD);
 		text.add(splitLine(name, value, tooltip));
 		return text;
@@ -467,7 +463,7 @@ final class LiveOnPanel extends JPanel
 				cut = space > 0 ? space : cut - 1;
 			}
 			cut = Math.max(1, cut);
-			JLabel line = new JLabel(remaining.substring(0, cut).trim());
+			JLabel line = LiveOnTheme.plain(remaining.substring(0, cut).trim());
 			if (bold) line.setFont(LiveOnTheme.bold());
 			line.setForeground(color);
 			line.setToolTipText(tooltip);
@@ -481,7 +477,7 @@ final class LiveOnPanel extends JPanel
 
 	private static int textWidth(String value, boolean bold)
 	{
-		JLabel label = new JLabel(value);
+		JLabel label = LiveOnTheme.plain(value);
 		if (bold) label.setFont(LiveOnTheme.bold());
 		return label.getPreferredSize().width;
 	}
@@ -511,9 +507,9 @@ final class LiveOnPanel extends JPanel
 		text.setLayout(new BoxLayout(text, BoxLayout.Y_AXIS));
 		String timeSuffix = recordTime.isEmpty() ? "" : " · " + recordTime;
 		String valueSuffix = mvpValue.isEmpty() ? "" : " · " + mvpValue;
-		String tooltip = collective ? escapeHtml(detail + timeSuffix)
-			: "<html><b>" + escapeHtml(player) + "</b><br>"
-				+ escapeHtml(detail + timeSuffix + valueSuffix) + "</html>";
+		String tooltip = collective ? LiveOnTheme.escapeHtml(detail + timeSuffix)
+			: "<html><b>" + LiveOnTheme.escapeHtml(player) + "</b><br>"
+				+ LiveOnTheme.escapeHtml(detail + timeSuffix + valueSuffix) + "</html>";
 		if (clanRecord && !recordTime.isEmpty())
 		{
 			JLabel caption = new JLabel("Novo melhor tempo do clã");
@@ -524,15 +520,15 @@ final class LiveOnPanel extends JPanel
 			String boss = detail.replaceFirst("(?i)^novo melhor tempo do clã em\\s+", "").trim();
 			JLabel bossLabel = expanded
 				? new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'><b>" + wrapSafe(boss) + "</b></div></html>")
-				: new JLabel("<html><b>" + escapeHtml(fit(boss, BOLD_FONT, TEXT_WIDTH)) + "</b></html>");
+				: new JLabel("<html><b>" + LiveOnTheme.escapeHtml(fit(boss, BOLD_FONT, TEXT_WIDTH)) + "</b></html>");
 			bossLabel.setForeground(LiveOnTheme.TEXT);
-			bossLabel.setToolTipText("<html>Novo melhor tempo do clã · <b>" + escapeHtml(player) + "</b><br>"
-				+ escapeHtml(detail + timeSuffix + valueSuffix) + "</html>");
+			bossLabel.setToolTipText("<html>Novo melhor tempo do clã · <b>" + LiveOnTheme.escapeHtml(player) + "</b><br>"
+				+ LiveOnTheme.escapeHtml(detail + timeSuffix + valueSuffix) + "</html>");
 			bossLabel.setAlignmentX(LEFT_ALIGNMENT);
 			text.add(bossLabel);
 
 			JLabel byline = new JLabel("<html><font color='" + LiveOnTheme.hex(LiveOnTheme.TEXT_MUTED) + "'>"
-				+ escapeHtml(player) + " · " + escapeHtml(recordTime) + "</font></html>");
+				+ LiveOnTheme.escapeHtml(player) + " · " + LiveOnTheme.escapeHtml(recordTime) + "</font></html>");
 			byline.setToolTipText(tooltip);
 			byline.setAlignmentX(LEFT_ALIGNMENT);
 			text.add(byline);
@@ -542,15 +538,15 @@ final class LiveOnPanel extends JPanel
 		{
 			JLabel summary = expanded
 				? new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'><b>" + wrapSafe(detail) + "</b></div></html>")
-				: new JLabel("<html><b>" + escapeHtml(fit(detail, BOLD_FONT, TEXT_WIDTH)) + "</b></html>");
+				: new JLabel("<html><b>" + LiveOnTheme.escapeHtml(fit(detail, BOLD_FONT, TEXT_WIDTH)) + "</b></html>");
 			summary.setForeground(LiveOnTheme.TEXT);
 			summary.setToolTipText(tooltip);
 			summary.setAlignmentX(LEFT_ALIGNMENT);
 			text.add(summary);
 
 			JLabel byline = new JLabel("<html><font color='" + LiveOnTheme.hex(LiveOnTheme.TEXT_MUTED) + "'>"
-				+ escapeHtml(player) + " · </font><font color='"
-				+ LiveOnTheme.hex(LiveOnTheme.GOLD) + "'>" + escapeHtml(mvpValue) + "</font></html>");
+				+ LiveOnTheme.escapeHtml(player) + " · </font><font color='"
+				+ LiveOnTheme.hex(LiveOnTheme.GOLD) + "'>" + LiveOnTheme.escapeHtml(mvpValue) + "</font></html>");
 			byline.setToolTipText(tooltip);
 			byline.setAlignmentX(LEFT_ALIGNMENT);
 			text.add(byline);
@@ -569,12 +565,12 @@ final class LiveOnPanel extends JPanel
 
 		if (!collective)
 		{
-			JLabel name = new JLabel("<html><b>" + escapeHtml(player) + "</b></html>");
+			JLabel name = new JLabel("<html><b>" + LiveOnTheme.escapeHtml(player) + "</b></html>");
 			name.setForeground(LiveOnTheme.TEXT);
 			name.setToolTipText(tooltip);
 			text.add(name);
 		}
-		JLabel summary = new JLabel(fit(detail, PLAIN_FONT, TEXT_WIDTH));
+		JLabel summary = LiveOnTheme.plain(fit(detail, PLAIN_FONT, TEXT_WIDTH));
 		summary.setForeground(collective ? LiveOnTheme.TEXT : LiveOnTheme.TEXT_MUTED);
 		summary.setToolTipText(tooltip);
 		text.add(summary);
@@ -684,7 +680,7 @@ final class LiveOnPanel extends JPanel
 		for (char c : value.toCharArray())
 		{
 			run = Character.isWhitespace(c) ? 0 : run + 1;
-			out.append(escapeHtml(String.valueOf(c)));
+			out.append(LiveOnTheme.escapeHtml(String.valueOf(c)));
 			if (run >= 12) { out.append('​'); run = 0; }
 		}
 		return out.toString();
@@ -714,13 +710,13 @@ final class LiveOnPanel extends JPanel
 		JLabel who = new JLabel("<html><div style='width:" + TEXT_WIDTH + "px'><b>" + wrapSafe(player) + "</b></div></html>");
 		who.setForeground(LiveOnTheme.TEXT);
 		who.setAlignmentX(LEFT_ALIGNMENT);
-		String tooltip = "<html><b>Drop do dia</b><br>" + escapeHtml(player) + "<br>" + escapeHtml(fullDetail) + "</html>";
+		String tooltip = "<html><b>Drop do dia</b><br>" + LiveOnTheme.escapeHtml(player) + "<br>" + LiveOnTheme.escapeHtml(fullDetail) + "</html>";
 		heading.setToolTipText(tooltip);
 		who.setToolTipText(tooltip);
 		JLabel valueLabel = null;
 		if (!dropValue.isEmpty())
 		{
-			valueLabel = new JLabel(dropValue);
+			valueLabel = LiveOnTheme.plain(dropValue);
 			valueLabel.setForeground(LiveOnTheme.GOLD);
 		}
 		text.add(splitLine(heading, valueLabel, tooltip));
@@ -795,8 +791,8 @@ final class LiveOnPanel extends JPanel
 		heading.setMaximumSize(new Dimension(Integer.MAX_VALUE, 21));
 		String playerName = channel.playerName == null ? "Streamer" : channel.playerName;
 		JLabel name = new JLabel("<html><font color='" + LiveOnTheme.hex(LiveOnTheme.GREEN) + "'>\u25CF</font> <b>"
-			+ escapeHtml(abbreviate(playerName, 18)) + "</b></html>");
-		name.setToolTipText(playerName);
+			+ LiveOnTheme.escapeHtml(abbreviate(playerName, 18)) + "</b></html>");
+		name.setToolTipText(LiveOnTheme.plainTooltip(playerName));
 		name.setForeground(LiveOnTheme.TEXT);
 		heading.add(name, BorderLayout.CENTER);
 		JLabel liveBadge = new JLabel("AO VIVO");
@@ -809,17 +805,18 @@ final class LiveOnPanel extends JPanel
 		details.setOpaque(false);
 		details.setAlignmentX(LEFT_ALIGNMENT);
 		details.setMaximumSize(new Dimension(Integer.MAX_VALUE, 24));
-		String fullUrl = channel.url == null ? "" : channel.url;
+		String fullUrl = channel.url == null || !channel.url.startsWith("https://") ? "" : channel.url;
 		String shortUrl = fullUrl.replaceFirst("(?i)^https?://(?:www\\.)?", "");
-		JLabel url = new JLabel(abbreviate(shortUrl, 22));
+		JLabel url = LiveOnTheme.plain(abbreviate(shortUrl, 22));
 		url.setForeground(LiveOnTheme.TEXT_MUTED);
-		url.setToolTipText(fullUrl);
+		url.setToolTipText(LiveOnTheme.plainTooltip(fullUrl));
 		details.add(url, BorderLayout.CENTER);
 		JButton open = new JButton("Abrir");
 		open.setBackground(LiveOnTheme.GREEN_SOFT);
 		open.setForeground(LiveOnTheme.GREEN);
 		open.setMargin(new java.awt.Insets(1, 8, 1, 8));
 		open.setPreferredSize(new Dimension(54, 22));
+		open.setEnabled(!fullUrl.isEmpty());
 		open.setToolTipText("Abrir " + fullUrl);
 		open.addActionListener(event -> LinkBrowser.browse(fullUrl));
 		details.add(open, BorderLayout.EAST);

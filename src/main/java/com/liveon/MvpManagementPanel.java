@@ -46,6 +46,7 @@ final class MvpManagementPanel extends JPanel
 		add(form, BorderLayout.NORTH);
 
 		table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+		LiveOnTheme.plainCells(table);
 		JScrollPane tableScroll = new JScrollPane(table);
 		tableScroll.setMinimumSize(new java.awt.Dimension(0, 0));
 		tableScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);

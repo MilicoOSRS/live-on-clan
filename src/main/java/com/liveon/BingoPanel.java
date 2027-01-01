@@ -24,7 +24,7 @@ final class BingoPanel extends JPanel
 	private final JProgressBar progressBar = new JProgressBar(0, 100);
 	private final java.util.Set<Integer> expandedTiles = new java.util.HashSet<>();
 	private final JLabel summary = new JLabel("Aguardando cartela");
-	private final JLabel status = new JLabel(" ");
+	private final JLabel status = LiveOnTheme.plain(" ");
 	private final JComboBox<String> staffTileSelection = new JComboBox<>();
 	private final JLabel selectedTileStatus = new JLabel("Selecione uma cartela");
 	private final JButton toggleTileStateButton = new JButton("Concluir tile");
@@ -93,7 +93,7 @@ final class BingoPanel extends JPanel
 	}
 	JPanel administration() { return administration; }
 	void refreshPermissions() { updateStaffControls(); }
-	void status(String text) { SwingUtilities.invokeLater(() -> { status.setText(text); status.setToolTipText(text); }); }
+	void status(String text) { SwingUtilities.invokeLater(() -> { status.setText(text); status.setToolTipText(LiveOnTheme.plainTooltip(text)); }); }
 
 	private static JPanel staffSection(String title, java.awt.Component... components)
 	{

@@ -614,7 +614,7 @@ final class MvpPanel extends JPanel
 			hours.setFont(META_FONT);
 			hours.setForeground(LiveOnTheme.GREEN);
 			JLabel activity = new JLabel(wrapped(label, detailsWidth(leftPadding) - hours.getPreferredSize().width - 4));
-			activity.setToolTipText(contribution.getMetric());
+			activity.setToolTipText(LiveOnTheme.plainTooltip(contribution.getMetric()));
 			activity.setFont(META_FONT);
 			activity.setForeground(new Color(215, 215, 215));
 			line.add(activity, BorderLayout.CENTER);
@@ -954,7 +954,7 @@ final class MvpPanel extends JPanel
 		crown.setForeground(GOLD);
 		if (!category.isMvp()) crown.setIcon(gameIcon(icons.get(category), LEADER_ICON, false));
 		JLabel name = new LiveOnTheme.NameLabel(playerName, LiveOnTheme.bold());
-		name.setToolTipText(playerName);
+		name.setToolTipText(LiveOnTheme.plainTooltip(playerName));
 		applyAccountIcon(name, accountType);
 		name.setForeground(LiveOnTheme.TEXT);
 		JLabel tag = new JLabel(category.tag);
@@ -1053,7 +1053,7 @@ final class MvpPanel extends JPanel
 		left.add(place, BorderLayout.WEST);
 		left.add(movement, BorderLayout.EAST);
 		JLabel name = new LiveOnTheme.NameLabel(playerName, LiveOnTheme.regular());
-		name.setToolTipText(playerName);
+		name.setToolTipText(LiveOnTheme.plainTooltip(playerName));
 		applyAccountIcon(name, accountType);
 		name.setForeground(nameColor);
 		JLabel value = new JLabel(valueText, SwingConstants.RIGHT);
@@ -1259,7 +1259,7 @@ final class MvpPanel extends JPanel
 	static String wrapped(String text, int width)
 	{
 		java.awt.FontMetrics metrics = new JLabel().getFontMetrics(META_FONT);
-		if (metrics.stringWidth(text) <= width) return text;
+		if (metrics.stringWidth(text) <= width && !javax.swing.plaf.basic.BasicHTML.isHTMLString(text)) return text;
 		StringBuilder html = new StringBuilder("<html>");
 		String line = "";
 		for (String word : text.split(" "))
@@ -1267,17 +1267,12 @@ final class MvpPanel extends JPanel
 			String longer = line.isEmpty() ? word : line + " " + word;
 			if (!line.isEmpty() && metrics.stringWidth(longer) > width)
 			{
-				html.append(escape(line)).append("<br>");
+				html.append(LiveOnTheme.escapeHtml(line)).append("<br>");
 				longer = word;
 			}
 			line = longer;
 		}
-		return html.append(escape(line)).append("</html>").toString();
-	}
-
-	private static String escape(String text)
-	{
-		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
+		return html.append(LiveOnTheme.escapeHtml(line)).append("</html>").toString();
 	}
 
 	private static JPanel createDropDetails(MvpDropEntry entry, int width)
@@ -1302,8 +1297,8 @@ final class MvpPanel extends JPanel
 			if (drop.getValue() < 1_000_000L || displayed >= 5) continue;
 			String readableItem = drop.getItem().replaceFirst("^(\\d+)x\\s*", "$1x ");
 			JLabel item = new JLabel(wrapped(readableItem, width));
-			item.setToolTipText(drop.getItem() + (drop.getSource() == null || drop.getSource().isEmpty()
-				? "" : " • " + drop.getSource()));
+			item.setToolTipText(LiveOnTheme.plainTooltip(drop.getItem() + (drop.getSource() == null || drop.getSource().isEmpty()
+				? "" : " • " + drop.getSource())));
 			item.setForeground(new Color(215, 215, 215));
 			item.setFont(META_FONT);
 			item.setHorizontalAlignment(SwingConstants.LEFT);

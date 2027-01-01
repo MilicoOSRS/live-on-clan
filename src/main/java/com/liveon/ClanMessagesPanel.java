@@ -763,6 +763,7 @@ final class ClanMessagesPanel extends PluginPanel
 
 		JPanel history = new JPanel(new BorderLayout(5, 5));
 		history.setBorder(BorderFactory.createTitledBorder("Mensagens enviadas"));
+		LiveOnTheme.plainCells(sentMessagesTable);
 		sentMessagesTable.setBackground(LiveOnTheme.CARD);
 		sentMessagesTable.setForeground(LiveOnTheme.TEXT);
 		sentMessagesTable.setGridColor(LiveOnTheme.DIVIDER);
@@ -1245,7 +1246,7 @@ final class ClanMessagesPanel extends PluginPanel
 			}
 			else if (state == AccountLink.State.WAITING)
 			{
-				text = detail.isEmpty() ? "Gerando o código..." : "Confirme no site o código <b>" + detail + "</b>";
+				text = detail.isEmpty() ? "Gerando o código..." : "Confirme no site o código <b>" + LiveOnTheme.escapeHtml(detail) + "</b>";
 				button = "Gerar outro código";
 			}
 			else if (justLinked)
@@ -1279,7 +1280,7 @@ final class ClanMessagesPanel extends PluginPanel
 			playerName == null || playerName.trim().isEmpty()
 				? "Desconectado"
 				: "<html><font color='" + LiveOnTheme.hex(LiveOnTheme.GREEN) + "'>●</font> Conectado como <b>"
-					+ playerName.trim().replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+					+ LiveOnTheme.escapeHtml(playerName.trim())
 					+ "</b></html>"));
 	}
 

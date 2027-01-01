@@ -141,13 +141,15 @@ final class AccountLink
 				synchronized (AccountLink.this)
 				{
 					if (attempt != generation) return;
-					if (code != 201 || answer == null || !answer.has("code"))
+					String linkCode = code == 201 && answer != null && answer.has("code") && answer.get("code").isJsonPrimitive()
+						? answer.get("code").getAsString() : "";
+					// It goes to the panel and to the address of the website: nothing but a code is accepted.
+					if (!linkCode.matches("[A-Za-z0-9-]{4,20}"))
 					{
 						stop(before, code == 429 ? "Muitas tentativas. Aguarde 10 minutos." : "Não deu para linkar agora. Tente de novo.");
 						return;
 					}
-					String linkCode = answer.get("code").getAsString();
-					long seconds = answer.has("expiresIn") ? answer.get("expiresIn").getAsLong() : 600;
+					long seconds = answer.has("expiresIn") && answer.get("expiresIn").toString().matches("\\d{1,6}") ? answer.get("expiresIn").getAsLong() : 600;
 					show(State.WAITING, linkCode);
 					browser.accept(LiveOnUrls.linkPlugin(linkCode));
 					check(attempt, key, before, System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds));
@@ -212,7 +214,7 @@ final class AccountLink
 
 	private static boolean flag(JsonObject body, String name)
 	{
-		return body != null && body.has(name) && body.get(name).getAsBoolean();
+		return body != null && body.has(name) && "true".equals(body.get(name).toString());
 	}
 
 	private abstract class Answer implements Callback
