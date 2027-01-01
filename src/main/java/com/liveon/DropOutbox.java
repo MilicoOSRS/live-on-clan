@@ -3,18 +3,20 @@ package com.liveon;
 import com.google.gson.Gson;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.*;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import java.util.*;
+import net.runelite.client.util.Filepath;
 import okhttp3.*;
 import okio.Buffer;
 
 /** Disk operations are invoked only from the delivery executor or OkHttp callbacks. */
 final class DropOutbox
 {
-    private final Path directory;
+    private final Filepath directory;
     private final Gson gson;
 
-    DropOutbox(Path directory, Gson gson) { this.directory = directory; this.gson = gson; }
+    DropOutbox(Filepath directory, Gson gson) { this.directory = directory; this.gson = gson; }
 
     String save(Request initial, Request retry, String destination) throws IOException
     {
@@ -43,28 +45,27 @@ final class DropOutbox
 
     private void write(Entry entry) throws IOException
     {
-        Files.createDirectories(directory);
-        Path target = directory.resolve(entry.id + ".json");
-        Path temporary = directory.resolve(entry.id + ".tmp");
-        Files.write(temporary, gson.toJson(entry).getBytes(StandardCharsets.UTF_8));
-        try { Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE); }
-        catch (AtomicMoveNotSupportedException e) { Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING); }
+        directory.createDirectories();
+        // Renamed only when complete, so a crash never leaves half a record to be read later.
+        Filepath temporary = directory.joinSegment(entry.id + ".tmp");
+        temporary.write(gson.toJson(entry).getBytes(StandardCharsets.UTF_8));
+        temporary.moveTo(directory.joinSegment(entry.id + ".json"));
     }
 
-    void complete(String id) throws IOException { if (id != null) Files.deleteIfExists(directory.resolve(id + ".json")); }
+    void complete(String id) throws IOException { if (id != null) directory.joinSegment(id + ".json").deleteIfExists(); }
 
     List<Entry> pending(HttpUrl base, String player) throws IOException
     {
         List<Entry> result = new ArrayList<>();
-        if (!Files.isDirectory(directory)) return result;
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(directory, "*.json"))
+        if (!directory.isDirectory()) return result;
+        try (Stream<Filepath> files = directory.walk(1))
         {
-            for (Path file : files)
+            for (Filepath file : files.filter(found -> found.getFileName().endsWith(".json")).collect(Collectors.toList()))
             {
-                try
+                try (java.io.Reader reader = file.openReader())
                 {
-                    Entry entry = gson.fromJson(Files.readString(file), Entry.class);
-                    if (entry == null || !file.getFileName().toString().equals(entry.id + ".json")
+                    Entry entry = gson.fromJson(reader, Entry.class);
+                    if (entry == null || !file.getFileName().equals(entry.id + ".json")
                         || entry.player == null || !entry.player.equalsIgnoreCase(player)) continue;
                     HttpUrl url = HttpUrl.parse(entry.url);
                     if (url == null || !url.scheme().equals(base.scheme()) || !url.host().equals(base.host())

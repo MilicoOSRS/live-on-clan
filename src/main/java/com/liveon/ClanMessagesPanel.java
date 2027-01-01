@@ -1335,7 +1335,8 @@ final class ClanMessagesPanel extends PluginPanel
 		});
 	}
 	void clearMessages() { SwingUtilities.invokeLater(() -> messages.setText("")); }
-	void setPublishing(boolean value) { publish.setEnabled(!value); }
+	void setPublishing(boolean value) { SwingUtilities.invokeLater(() -> publish.setEnabled(!value)); }
+	void setDataDirectory(net.runelite.client.util.Filepath directory) { mvpTab.setDataDirectory(directory); }
 	void setMvpDrops(java.util.List<MvpDropEntry> ranking, MvpDropEntry own)
 	{
 		mvpTab.updateDropRanking(ranking, own);

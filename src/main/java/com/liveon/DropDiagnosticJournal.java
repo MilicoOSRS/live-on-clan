@@ -1,43 +1,49 @@
 package com.liveon;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.time.Instant;
 import java.util.concurrent.Executor;
 import lombok.extern.slf4j.Slf4j;
+import net.runelite.client.util.Filepath;
 
 /** Small local delivery timeline. Never writes payloads, tokens, names or screenshots. */
 @Slf4j
 final class DropDiagnosticJournal
 {
-	private static final long MAX_BYTES = 1024 * 1024;
-	private final Path file;
+	private static final long MAX_BYTES = 256 * 1024;
+	private final Filepath directory;
 	private final Executor executor;
 
-	DropDiagnosticJournal(Path file, Executor executor)
+	/** Without a directory nothing is written. */
+	DropDiagnosticJournal(Filepath directory, Executor executor)
 	{
-		this.file = file;
+		this.directory = directory;
 		this.executor = executor;
 	}
 
 	void record(String eventId, String stage, String detail)
 	{
-		if (eventId == null || !eventId.matches("[0-9a-fA-F-]{36}")) return;
+		if (directory == null || eventId == null || !eventId.matches("[0-9a-fA-F-]{36}")) return;
 		String line = Instant.now() + " " + eventId + " " + stage + " " + detail + System.lineSeparator();
 		try
 		{
 			executor.execute(() -> {
 				try
 				{
-					Files.createDirectories(file.getParent());
-					if (Files.exists(file) && Files.size(file) > MAX_BYTES)
-						Files.move(file, file.resolveSibling(file.getFileName() + ".old"),
-							java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-					Files.write(file, line.getBytes(StandardCharsets.UTF_8),
-						StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+					directory.createDirectories();
+					Filepath file = directory.joinSegment("drop-diagnostics.log");
+					if (file.exists() && file.size() > MAX_BYTES)
+					{
+						Filepath old = directory.joinSegment("drop-diagnostics.log.old");
+						old.deleteIfExists();
+						file.moveTo(old);
+					}
+					String earlier = "";
+					if (file.exists())
+						try (InputStream input = file.openInputStream()) { earlier = new String(input.readAllBytes(), StandardCharsets.UTF_8); }
+					file.write((earlier + line).getBytes(StandardCharsets.UTF_8));
 				}
 				catch (IOException exception)
 				{

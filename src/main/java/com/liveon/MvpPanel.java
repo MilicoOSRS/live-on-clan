@@ -19,9 +19,6 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Collections;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,7 +38,7 @@ import javax.swing.JTabbedPane;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import net.runelite.client.plugins.hiscore.HiscorePlugin;
-import net.runelite.client.RuneLite;
+import net.runelite.client.util.Filepath;
 import net.runelite.client.util.ImageUtil;
 
 final class MvpPanel extends JPanel
@@ -63,6 +60,7 @@ final class MvpPanel extends JPanel
 	/** What the tab pane adds on both sides of each tab button. */
 	private static final int TAB_PADDING = 17;
 	private static final int LEADER_ICON = 22;
+	private static final String POSITIONS_FILE = "mvp-positions.properties";
 	/** Room for the place, movement, name and value of a row: the sidebar minus every margin around them. */
 	private static final int ROW_WIDTH = net.runelite.client.ui.PluginPanel.PANEL_WIDTH - 48;
 	private static final Font META_FONT = new Font(Font.SANS_SERIF, Font.PLAIN, 11);
@@ -93,6 +91,7 @@ final class MvpPanel extends JPanel
 	private final Properties positionCache = new Properties();
 	private boolean positionCacheLoaded;
 	private boolean positionCacheDirty;
+	private Filepath dataDirectory;
 	private String positionCacheMonth;
 
 	MvpPanel()
@@ -838,9 +837,8 @@ final class MvpPanel extends JPanel
 			return;
 		}
 		positionCacheLoaded = true;
-		Path file = positionCacheFile();
-		if (!Files.isRegularFile(file)) return;
-		try (InputStream input = Files.newInputStream(file))
+		if (dataDirectory == null || !dataDirectory.joinSegment(POSITIONS_FILE).isFile()) return;
+		try (InputStream input = dataDirectory.joinSegment(POSITIONS_FILE).openInputStream())
 		{
 			positionCache.load(input);
 			positionCacheDirty = positionCache.keySet().removeIf(key -> !key.toString().startsWith(month + "."));
@@ -853,17 +851,18 @@ final class MvpPanel extends JPanel
 
 	private void savePositionCache()
 	{
-		if (!positionCacheDirty) return;
-		Path file = positionCacheFile();
-		Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+		if (!positionCacheDirty || dataDirectory == null) return;
+		Filepath file = dataDirectory.joinSegment(POSITIONS_FILE);
+		Filepath temporary = dataDirectory.joinSegment(POSITIONS_FILE + ".tmp");
 		try
 		{
-			Files.createDirectories(file.getParent());
-			try (OutputStream output = Files.newOutputStream(temporary))
+			dataDirectory.createDirectories();
+			try (OutputStream output = temporary.openOutputStream())
 			{
 				positionCache.store(output, "Live On MVP ranking positions");
 			}
-			Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+			file.deleteIfExists();
+			temporary.moveTo(file);
 			positionCacheDirty = false;
 		}
 		catch (IOException ignored)
@@ -872,9 +871,10 @@ final class MvpPanel extends JPanel
 		}
 	}
 
-	private static Path positionCacheFile()
+	/** Before the first ranking arrives. Without a directory the positions are only remembered until RuneLite closes. */
+	synchronized void setDataDirectory(Filepath directory)
 	{
-		return RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan").resolve("mvp-positions.properties");
+		dataDirectory = directory;
 	}
 
 	private YearMonth clanMonth()

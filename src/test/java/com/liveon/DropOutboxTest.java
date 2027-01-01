@@ -24,7 +24,7 @@ public class DropOutboxTest
                 .body(ResponseBody.create(null, "{}")).build();
         }).build();
         try {
-            DropOutbox outbox = new DropOutbox(folder, new Gson());
+            DropOutbox outbox = new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(folder), new Gson());
             HttpUrl base = HttpUrl.parse("https://example.invalid/");
             Request request = new Request.Builder().url(base.resolve("stats/drops"))
                 .header("X-Live-On-Player", "Tamzz")
@@ -40,7 +40,7 @@ public class DropOutboxTest
             }
             assertEquals(1, outbox.pending(base, "Tamzz").size());
             try (DropDeliveryClient restarted = new DropDeliveryClient(http, callbacks::add, executor)) {
-                restarted.setOutbox(new DropOutbox(folder, new Gson()));
+                restarted.setOutbox(new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(folder), new Gson()));
                 restarted.recover(base, "Tamzz", path -> DropSessionGate.State.READY);
                 Runnable dispatch = callbacks.poll(5, java.util.concurrent.TimeUnit.SECONDS);
                 assertNotNull(dispatch); dispatch.run();
@@ -83,7 +83,7 @@ public class DropOutboxTest
                     .code((Integer) test[0]).message("test")
                     .body(ResponseBody.create(null, (String) test[1])).build();
             }).build();
-            DropOutbox outbox = new DropOutbox(folder, new Gson());
+            DropOutbox outbox = new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(folder), new Gson());
             HttpUrl base = HttpUrl.parse("https://example.invalid/");
             Request request = new Request.Builder().url(base.resolve("stats/drops")).header("X-Live-On-Player", "Tamzz")
                 .post(RequestBody.create(MediaType.parse("application/json"), "{}")).build();
@@ -122,10 +122,10 @@ public class DropOutboxTest
                 .header("X-Live-On-Player", "Tamzz").header("Authorization", "Bearer do-not-store")
                 .post(RequestBody.create(MediaType.parse("application/json"),
                     "{\"idempotencyKey\":\"stable-drop\",\"playerName\":\"Tamzz\"}")).build();
-            DropOutbox first = new DropOutbox(folder, gson);
+            DropOutbox first = new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(folder), gson);
             String id = first.save(original, original, "CM drop");
             assertFalse(Files.readString(folder.resolve(id + ".json")).contains("do-not-store"));
-            DropOutbox restarted = new DropOutbox(folder, gson);
+            DropOutbox restarted = new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(folder), gson);
             assertTrue(restarted.pending(base, "Other Account").isEmpty());
             assertTrue(restarted.pending(HttpUrl.parse("https://other.invalid/"), "Tamzz").isEmpty());
             List<DropOutbox.Entry> pending = restarted.pending(base, "tamzz");
@@ -151,7 +151,7 @@ public class DropOutboxTest
         Path folder = Files.createTempDirectory("drop-outbox-corrupt");
         try {
             Files.writeString(folder.resolve("broken.json"), "{");
-            DropOutbox box = new DropOutbox(folder, new Gson());
+            DropOutbox box = new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(folder), new Gson());
             Request request = new Request.Builder().url("https://example.invalid/stats/drops")
                 .header("X-Live-On-Player", "Milico")
                 .post(RequestBody.create(MediaType.parse("application/json"), "{}")).build();

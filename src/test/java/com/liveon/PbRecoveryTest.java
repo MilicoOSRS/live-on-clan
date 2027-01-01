@@ -80,7 +80,7 @@ public class PbRecoveryTest
 				.code(201).message("Created").body(ResponseBody.create(null, "{\"recorded\":true}")).build();
 		}).build();
 		HttpUrl base = HttpUrl.parse("https://example.invalid/");
-		DropOutbox outbox = new DropOutbox(directory, new Gson());
+		DropOutbox outbox = new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(directory), new Gson());
 		Request pb = new Request.Builder().url(base.resolve("stats/pbs"))
 			.header("X-Live-On-Player", "Tamzz").header("X-Live-On-Event", "pb-original")
 			.post(RequestBody.create(MediaType.parse("application/json"),
@@ -101,7 +101,7 @@ public class PbRecoveryTest
 			callbacks.clear();
 			try (DropDeliveryClient recovered = new DropDeliveryClient(http, callbacks::add, executor))
 			{
-				recovered.setOutbox(new DropOutbox(directory, new Gson()));
+				recovered.setOutbox(new DropOutbox(net.runelite.client.util.Filepath.Unchecked.getRooted(directory), new Gson()));
 				recovered.recover(base, "Tamzz", path -> DropSessionGate.State.READY);
 				Runnable dispatch = callbacks.poll(5, TimeUnit.SECONDS);
 				assertNotNull(dispatch);

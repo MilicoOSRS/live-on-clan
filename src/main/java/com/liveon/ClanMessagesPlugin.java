@@ -90,7 +90,7 @@ import okhttp3.Response;
 import net.runelite.http.api.loottracker.LootRecordType;
 
 @Slf4j
-@PluginDescriptor(name = "Live On Clan")
+@PluginDescriptor(name = "Live On Clan", internalName = "live-on-clan", legacyDataDirectory = "live-on-clan")
 public class ClanMessagesPlugin extends Plugin
 {
 	private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
@@ -457,16 +457,15 @@ public class ClanMessagesPlugin extends Plugin
 			this::onAccountLink, TimeUnit.SECONDS.toMillis(AccountLink.CHECK_SECONDS));
 		syncClient = new SyncClient(clanHttp, gson);
 		dropDeliveryClient = new DropDeliveryClient(clanHttp, clientThread, executor);
-		dropDiagnosticJournal = new DropDiagnosticJournal(
-			net.runelite.client.RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan/drop-diagnostics.log"), executor);
+		net.runelite.client.util.Filepath dataDirectory = dataDirectory();
+		dropDiagnosticJournal = new DropDiagnosticJournal(dataDirectory, executor);
 		dropDeliveryClient.setDiagnosticJournal(dropDiagnosticJournal);
 		dropDeliveryClient.setDeliveredCallback(destination -> {
 			if ("MVP drop".equals(destination)) fetchMvpDrops();
 			if ("PB".equals(destination)) refreshPbCategoriesAfterWrite();
 		});
 		dropDeliveryClient.setProgressListener(this::onDeliveryProgress);
-		dropDeliveryClient.setOutbox(new DropOutbox(
-			net.runelite.client.RuneLite.RUNELITE_DIR.toPath().resolve("live-on-clan/pending-drops"), gson));
+		if (dataDirectory != null) dropDeliveryClient.setOutbox(new DropOutbox(dataDirectory.joinSegment("pending-drops"), gson));
 		dropFrameCapture = new DropFrameCapture(executor,
 			action -> clientThread.invokeLater(action), this::requestScreenshotFrame);
 		clanLiveBadgeDecorator = new ClanLiveBadgeDecorator(client, this);
@@ -475,6 +474,7 @@ public class ClanMessagesPlugin extends Plugin
 		clanBadgeOverlay = new ClanBadgeOverlay(client, this);
 		overlayManager.add(clanBadgeOverlay);
 		panel = new ClanMessagesPanel(() -> publishDraft("BROADCAST"), () -> publishDraft("CLAN"), () -> verifyToken(true), this::clearMessages, this::refreshRanks, this::requestRank, this::fetchRankRequests, this::deleteRankRequest, this::confirmRankRequest, this::declineRankRequest, this::fetchSentMessages, this::deleteSentMessage, this::resendSentMessage, this::togglePinnedMessage, this::publishPanelNotice, this::removePanelNotice, this::saveEventOverlay, this::fetchLives, this::saveLiveChannel, this::deleteLiveChannel, this::fetchMvpMembers, this::saveMvpMember, this::deleteMvpMember, this::fetchClanTags, this::createClanTag, this::addClanTagMember, this::deleteClanTag, this::removeClanTagMember, this::fetchPbCategories, this::fetchPbRanking, config.staffAccessKey(), this::saveStaffAccessKey);
+		panel.setDataDirectory(dataDirectory);
 		loadMvpIcon(MvpCategory.DROPS, ItemID.COINS_10000);
 		loadMvpIcon(MvpCategory.LOGS, ItemID.COLLECTION_LOG);
 		loadMvpIcon(MvpCategory.PETS, ItemID.BLOODHOUND_PET);
@@ -505,6 +505,17 @@ public class ClanMessagesPlugin extends Plugin
 		}
 		rebuildNavigationButton();
 		configurePolling();
+	}
+
+	/** Null when the disk refuses it: everything still works, but nothing survives closing RuneLite. */
+	net.runelite.client.util.Filepath dataDirectory()
+	{
+		try { return getPluginDirectory(); }
+		catch (IOException exception)
+		{
+			log.warn("Live On has no data directory", exception);
+			return null;
+		}
 	}
 
 	@Override
